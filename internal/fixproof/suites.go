@@ -167,7 +167,7 @@ func (s nodeSuite) build([]string) *command {
 const npmPlaceholder = "no test specified"
 
 func (s nodeSuite) full() command {
-	c := command{name: "tests (" + s.pm + ")", argv: []string{s.pm, "test"}, count: countNode}
+	c := command{name: "tests (" + s.pm + ")", argv: []string{s.pm, "test"}, count: countNode, notChecked: nodeNoTests}
 	switch t := s.scripts["test"]; {
 	case t == "" || strings.Contains(t, npmPlaceholder):
 		c.reason = "no test script in package.json"
@@ -185,7 +185,7 @@ func (s nodeSuite) related(changed []string) *command {
 	var files []string
 	for _, f := range changed {
 		if jsSource.MatchString(f) && exists(filepath.Join(s.root, filepath.FromSlash(f))) {
-			files = append(files, f)
+			files = append(files, asArg(f))
 		}
 	}
 	script := s.scripts["test"]
@@ -196,13 +196,28 @@ func (s nodeSuite) related(changed []string) *command {
 	switch {
 	case strings.Contains(script, "vitest") && exists(bin("vitest")):
 		argv := append([]string{bin("vitest"), "related", "--run", "--passWithNoTests"}, files...)
-		return &command{name: "tests (vitest)", argv: argv, count: countNode}
+		return &command{name: "tests (vitest)", argv: argv, count: countNode, notChecked: nodeNoTests}
 	case strings.Contains(script, "jest") && exists(bin("jest")):
 		argv := append([]string{bin("jest"), "--ci", "--passWithNoTests", "--findRelatedTests"}, files...)
-		return &command{name: "tests (jest)", argv: argv, count: countNode}
+		return &command{name: "tests (jest)", argv: argv, count: countNode, notChecked: nodeNoTests}
 	}
 	return nil
 }
+
+var reNodeNoTests = regexp.MustCompile(`No tests found|No test files found`)
+
+// nodeNoTests catches jest/vitest runs that selected nothing: with --passWithNoTests they exit 0
+// and print no "Tests:" summary, so the count would be unknown and the step would look passed.
+func nodeNoTests(_ int, out string) string {
+	if reNodeNoTests.MatchString(out) {
+		return reasonNoTests
+	}
+	return ""
+}
+
+// asArg makes a changed path safe to pass to a test runner: "./" keeps a file named "--config=x"
+// from being parsed as a flag.
+func asArg(rel string) string { return "./" + rel }
 
 var (
 	reFailed  = regexp.MustCompile(`(\d+) (?:failed|failing)`)
@@ -260,7 +275,7 @@ func (s pySuite) build(changed []string) *command {
 	var files []string
 	for _, f := range changed {
 		if strings.HasSuffix(f, ".py") && exists(filepath.Join(s.root, filepath.FromSlash(f))) {
-			files = append(files, f)
+			files = append(files, asArg(f))
 		}
 	}
 	if len(files) == 0 {
@@ -288,13 +303,13 @@ func (s pySuite) related(changed []string) *command {
 		}
 		base := strings.TrimSuffix(path.Base(f), ".py")
 		if isPyTest(path.Base(f)) {
-			pick = append(pick, f)
+			pick = append(pick, asArg(f))
 			continue
 		}
 		for _, t := range tests {
 			tb := path.Base(t)
 			if tb == "test_"+base+".py" || tb == base+"_test.py" {
-				pick = append(pick, t)
+				pick = append(pick, asArg(t))
 			}
 		}
 	}

@@ -260,9 +260,15 @@ func compareScan(o *Outcome, changed []string, baseline []engine.Finding) {
 
 func judge(o *Outcome, ctx context.Context, baseline []engine.Finding, targets []string) {
 	var why []string
+	// A build step exists only when the project has one, so anything short of pass (a timeout, a
+	// missing toolchain) means the change was never built.
 	for _, b := range o.Builds {
-		if b.Status == engine.StatusFail {
+		switch b.Status {
+		case engine.StatusPass:
+		case engine.StatusFail:
 			why = append(why, fmt.Sprintf("%s failed: %s", b.Name, b.Reason))
+		default:
+			why = append(why, fmt.Sprintf("%s not checked: %s", b.Name, b.Reason))
 		}
 	}
 	testsPassed := 0

@@ -183,7 +183,7 @@ func TestNodeSuite(t *testing.T) {
 		t.Fatalf("suite %+v", s)
 	}
 	rel := s.related([]string{"src/a.js", "README.md", "src/gone.js"})
-	if rel == nil || !strings.HasSuffix(rel.argv[0], filepath.Join("node_modules", ".bin", "jest")) || rel.argv[len(rel.argv)-1] != "src/a.js" {
+	if rel == nil || !strings.HasSuffix(rel.argv[0], filepath.Join("node_modules", ".bin", "jest")) || rel.argv[len(rel.argv)-1] != "./src/a.js" {
 		t.Fatalf("related = %+v", rel)
 	}
 
@@ -215,7 +215,7 @@ func TestPySuiteRelated(t *testing.T) {
 		t.Fatal("no related tests")
 	}
 	got := strings.Join(rel.argv[len(rel.argv)-3:], " ")
-	if got != "tests/test_models.py tests/test_other.py tests/views_test.py" {
+	if got != "./tests/test_models.py ./tests/test_other.py ./tests/views_test.py" {
 		t.Fatalf("related = %q", got)
 	}
 	if s.related([]string{"setup.cfg"}) != nil {
