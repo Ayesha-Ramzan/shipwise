@@ -108,6 +108,9 @@ type Result struct {
 	Status   CheckStatus `json:"status"`
 	Reason   string      `json:"reason,omitempty"` // why it was not checked, e.g. "gitleaks not installed"
 	Findings []Finding   `json:"findings"`
+	// Categories are the areas this check covers. They let a passing check (no findings, so no
+	// finding categories) count toward its area's score. Finding categories are added on top.
+	Categories []Category `json:"categories,omitempty"`
 }
 
 // Project is what stack detection learned about the code under scan.
