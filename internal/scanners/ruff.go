@@ -99,7 +99,7 @@ func parseRuff(data []byte, root string) ([]engine.Finding, error) {
 			ID:       fmt.Sprintf("ruff|%s|%s:%d:%d", code, file, d.Location.Row, d.Location.Column),
 			Tool:     "ruff",
 			RuleID:   code,
-			Title:    fmt.Sprintf("%s (%s)", d.Message, code),
+			Title:    d.Message, // the rule code travels in RuleID; reports print it next to the title
 			Risk:     ruffRisk(cat, code),
 			Solution: solution,
 			Severity: sev,

@@ -2,12 +2,14 @@ package scanners
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+	"github.com/Ayesha-Ramzan/shipwise/internal/toolchain"
 )
 
 var (
@@ -238,12 +240,8 @@ func TestLintScanStatuses(t *testing.T) {
 	}
 }
 
-// errNoBuild mimics toolchain's error for semgrep without the PATH opt-in.
-var errNoBuild = &hintErr{"toolchain: semgrep: no verifiable build to download: install it yourself (e.g. `pipx install semgrep`) and set SHIPWISE_USE_PATH_TOOLS=1"}
-
-type hintErr struct{ s string }
-
-func (e *hintErr) Error() string { return e.s }
+// errNoBuild is what toolchain returns for semgrep without the PATH opt-in.
+var errNoBuild = fmt.Errorf("toolchain: semgrep: %w: hint", toolchain.ErrNoVerifiedBuild)
 
 func TestLintArgvAndWorkdir(t *testing.T) {
 	dir := t.TempDir()

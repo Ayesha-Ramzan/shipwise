@@ -3,10 +3,12 @@ package scanners
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+	"github.com/Ayesha-Ramzan/shipwise/internal/toolchain"
 )
 
 // Semgrep finds security bugs in source code with the Semgrep OSS engine and the public
@@ -33,6 +35,9 @@ func (s *Semgrep) Scan(ctx context.Context, p engine.Project) engine.Result {
 		return notChecked(tool, "cannot resolve project root: %v", err)
 	}
 	bin, err := s.ensure(ctx, tool)
+	if errors.Is(err, toolchain.ErrNoVerifiedBuild) {
+		return notChecked(tool, "%s", toolchain.Pins[tool].InstallHint)
+	}
 	if err != nil {
 		return notChecked(tool, "semgrep not available: %v", err)
 	}

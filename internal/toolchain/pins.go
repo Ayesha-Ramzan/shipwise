@@ -150,6 +150,6 @@ var Pins = map[string]Pin{
 	"semgrep": {
 		Tool:        "semgrep",
 		Binary:      "semgrep",
-		InstallHint: "semgrep has no verifiable standalone binary; install it yourself (e.g. `pipx install semgrep`) and set SHIPWISE_USE_PATH_TOOLS=1 to let Shipwise run it",
+		InstallHint: "semgrep has no verifiable standalone binary, so Shipwise does not download it; install it yourself (e.g. `pipx install semgrep`) and set SHIPWISE_USE_PATH_TOOLS=1 to let Shipwise run it",
 	},
 }

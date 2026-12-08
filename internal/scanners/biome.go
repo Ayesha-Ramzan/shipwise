@@ -144,7 +144,7 @@ func biomeFindings(diags []biomeDiagnostic, root string) []engine.Finding {
 			ID:       fmt.Sprintf("biome|%s|%s:%d:%d", rule, file, d.Location.Start.Line, d.Location.Start.Column),
 			Tool:     "biome",
 			RuleID:   rule,
-			Title:    fmt.Sprintf("%s (%s)", d.Message, rule),
+			Title:    d.Message, // the rule id travels in RuleID; reports print it next to the title
 			Risk:     risk,
 			Solution: solution,
 			Severity: sev,
