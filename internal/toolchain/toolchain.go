@@ -97,7 +97,7 @@ func (m *Manager) Ensure(ctx context.Context, tool string) (string, error) {
 	}
 	dir := filepath.Join(m.CacheDir, pin.Tool, pin.Version)
 	final := filepath.Join(dir, pin.Binary)
-	if m.cached(final) {
+	if cached(final, asset) {
 		return final, nil
 	}
 	if err := m.install(ctx, pin, asset, dir, final); err != nil {
@@ -106,22 +106,31 @@ func (m *Manager) Ensure(ctx context.Context, tool string) (string, error) {
 	return final, nil
 }
 
-// cached reports whether final is a complete earlier install. The sidecar holds the binary's sha256
-// recorded right after verification; a missing or different hash (truncated file, disk error,
-// half-finished install) removes the entry so it is installed again instead of being run.
-func (m *Manager) cached(final string) bool {
-	want, err := os.ReadFile(final + ".sha256")
+// cached reports whether final is a complete install of exactly this pinned asset. The sidecar holds
+// "<asset sha256> <binary sha256>", written right after the asset passed the checksum gate:
+//   - the asset hash must equal the current pin, so a changed pin is never satisfied by an old binary;
+//   - the binary must hash to the recorded value (catches truncation, disk errors, half installs);
+//   - a raw asset IS the binary, so its binary hash must equal the pin itself.
+//
+// For tar.gz, someone able to rewrite the user's cache could swap binary and sidecar together; that
+// attacker can already edit the user's shell profile, so it is outside what the cache defends.
+//
+// cached never deletes: another shipwise process may be between writing the sidecar and renaming
+// the binary into place. A failed check just reinstalls, and the atomic rename replaces the entry.
+func cached(final string, asset Asset) bool {
+	side, err := os.ReadFile(final + ".sha256")
 	if err != nil {
-		os.Remove(final)
+		return false
+	}
+	fields := strings.Fields(string(side))
+	if len(fields) != 2 || fields[0] != strings.ToLower(asset.SHA256) {
+		return false
+	}
+	if asset.Kind == KindRaw && fields[1] != fields[0] {
 		return false
 	}
 	got, err := fileSHA256(final)
-	if err != nil || got != strings.TrimSpace(string(want)) {
-		os.Remove(final)
-		os.Remove(final + ".sha256")
-		return false
-	}
-	return true
+	return err == nil && got == fields[1]
 }
 
 func (m *Manager) maxBytes() int64 {
@@ -177,17 +186,15 @@ func (m *Manager) install(ctx context.Context, pin Pin, asset Asset, dir, final 
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(final+".sha256", []byte(binSum+"\n"), dir); err != nil {
+	if err := writeFileAtomic(final+".sha256", []byte(sum+" "+binSum+"\n"), dir); err != nil {
 		return err
 	}
 	if err := os.Chmod(bin, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(bin, final); err != nil {
-		os.Remove(final + ".sha256")
-		return err
-	}
-	return nil
+	// If this rename fails the sidecar no longer matches whatever is at final, so cached() rejects
+	// it and the next run reinstalls.
+	return os.Rename(bin, final)
 }
 
 // download streams url into w and returns the sha256 of exactly the bytes written.
@@ -196,9 +203,21 @@ func (m *Manager) download(ctx context.Context, rawURL string, w io.Writer) (str
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrDownload, err)
 	}
-	client := m.Client
-	if client == nil {
-		client = http.DefaultClient
+	var client http.Client
+	if m.Client != nil {
+		client = *m.Client
+	}
+	// GitHub release URLs redirect to a CDN. Go follows https→http redirects by default; the
+	// checksum would still catch tampering, but the transfer (and which tool is fetched) would be
+	// in clear text, so every hop must stay https.
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return fmt.Errorf("refusing redirect to non-https URL %s", r.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
 	}
 	resp, err := client.Do(req)
 	if err != nil {

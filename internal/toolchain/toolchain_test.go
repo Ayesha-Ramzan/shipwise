@@ -84,6 +84,19 @@ func newFixture(t *testing.T, body []byte, status int, kind Kind, checksum strin
 	return fixture{m: m, hits: hits, srv: srv}
 }
 
+func plainServer(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func setURL(f fixture, u string) {
+	a := f.m.Pins["tool"].Assets["linux/amd64"]
+	a.URL = u
+	f.m.Pins["tool"].Assets["linux/amd64"] = a
+}
+
 func (f fixture) versionDir() string { return filepath.Join(f.m.CacheDir, "tool", "1.0.0") }
 
 // assertNoFiles proves a failed install left nothing behind: no binary, no sidecar, no temp file.
@@ -178,12 +191,28 @@ func TestEnsureFailurePaths(t *testing.T) {
 			return f
 		}, ErrDownload},
 		{"plain http refused", func(t *testing.T) fixture {
+			// A plain-http server that serves the correct bytes: only the scheme check can refuse it.
 			f := newFixture(t, good, http.StatusOK, KindRaw, sum(good))
-			a := f.m.Pins["tool"].Assets["linux/amd64"]
-			a.URL = strings.Replace(a.URL, "https://", "http://", 1)
-			f.m.Pins["tool"].Assets["linux/amd64"] = a
+			plain := plainServer(t, good)
+			f.m.Client = plain.Client()
+			setURL(f, plain.URL+"/asset")
 			return f
 		}, ErrDownload},
+		{"redirect to http refused", func(t *testing.T) fixture {
+			plain := plainServer(t, good)
+			f := newFixture(t, nil, http.StatusOK, KindRaw, sum(good))
+			redir := httptest.NewTLSServer(http.RedirectHandler(plain.URL+"/asset", http.StatusFound))
+			t.Cleanup(redir.Close)
+			f.m.Client = redir.Client()
+			setURL(f, redir.URL+"/asset")
+			return f
+		}, ErrDownload},
+		{"oversized tar entry", func(t *testing.T) fixture {
+			a := tarGz(t, map[string][]byte{"tool": bytes.Repeat([]byte("x"), 4096)}, tar.TypeReg)
+			f := newFixture(t, a, http.StatusOK, KindTarGz, sum(a))
+			f.m.MaxBytes = int64(len(a)) + 1 // the archive fits, the entry inside does not
+			return f
+		}, ErrTooLarge},
 		{"oversized body", func(t *testing.T) fixture {
 			f := newFixture(t, good, http.StatusOK, KindRaw, sum(good))
 			f.m.MaxBytes = 8
@@ -255,6 +284,51 @@ func TestEnsureReinstallsCorruptCache(t *testing.T) {
 	}
 	if n := f.hits.Load(); n != 2 {
 		t.Fatalf("downloads = %d, want 2 (reinstall)", n)
+	}
+}
+
+func TestEnsurePinChangeInvalidatesCache(t *testing.T) {
+	// Same version, new checksum (e.g. upstream re-released): the old binary must not be reused.
+	old := []byte(fakeBinary)
+	f := newFixture(t, old, http.StatusOK, KindRaw, sum(old))
+	if _, err := f.m.Ensure(context.Background(), "tool"); err != nil {
+		t.Fatal(err)
+	}
+	a := f.m.Pins["tool"].Assets["linux/amd64"]
+	a.SHA256 = strings.Repeat("a", 64)
+	f.m.Pins["tool"].Assets["linux/amd64"] = a
+	if _, err := f.m.Ensure(context.Background(), "tool"); !errors.Is(err, ErrChecksumMismatch) {
+		t.Fatalf("err = %v, want the old cache rejected and the download re-checked", err)
+	}
+	if n := f.hits.Load(); n != 2 {
+		t.Fatalf("downloads = %d, want 2", n)
+	}
+}
+
+func TestCachedNeverDeletes(t *testing.T) {
+	// Another process may have written the sidecar but not yet renamed its binary into place;
+	// cached() must report a miss without removing that process's files.
+	dir := t.TempDir()
+	final := filepath.Join(dir, "tool")
+	asset := Asset{SHA256: sum([]byte(fakeBinary)), Kind: KindRaw}
+	side := final + ".sha256"
+	if err := os.WriteFile(side, []byte(asset.SHA256+" "+asset.SHA256+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cached(final, asset) {
+		t.Fatal("cache hit without a binary")
+	}
+	if _, err := os.Stat(side); err != nil {
+		t.Fatalf("sidecar removed: %v", err)
+	}
+	if err := os.WriteFile(final, []byte("other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if cached(final, asset) {
+		t.Fatal("cache hit on a binary that does not match")
+	}
+	if _, err := os.Stat(final); err != nil {
+		t.Fatalf("binary removed: %v", err)
 	}
 }
 

@@ -28,7 +28,9 @@ go test ./...
 
 ## Gotchas
 - Upgrading a tool = new version + all four checksums in `pins.go`, copied from the upstream release checksum file, then re-record `testdata/`.
-- Gitleaks checksums cover the `.tar.gz`; the extracted binary's hash is recorded in the cache sidecar at install time.
+- Gitleaks checksums cover the `.tar.gz`; the cache sidecar stores `<asset sha256> <binary sha256>`. A cache hit needs the asset hash to equal the current pin (a pin change forces a reinstall) and the binary to match its recorded hash. `cached()` never deletes, because a concurrent install may be mid-way; the atomic rename replaces stale entries.
+- Downloads and every redirect hop must be https (`CheckRedirect`); GitHub release URLs redirect to a CDN.
+- Scan roots must be an existing directory, otherwise the result is `not_checked`: a tool given a missing path may report zero findings.
 - osv-scanner exit 128 (no lockfile) is `not_checked`, not `pass`: nothing was checked.
 - osv-scanner without `--offline` sends package names/versions to osv.dev — keep it offline unless the owner decides otherwise. The offline DB lives in `~/.cache/shipwise/osv-db` (env `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY`; the `--local-db-path` flag is hidden upstream).
 - Gitleaks writes `[]` for a clean run; an empty report file is treated as a failure.

@@ -220,6 +220,7 @@ func missingEnsure(context.Context, string) (string, error) {
 }
 
 func TestGitleaksScan(t *testing.T) {
+	dir := t.TempDir()
 	report := readFixture(t, "gitleaks.json")
 	cases := []struct {
 		name       string
@@ -241,7 +242,7 @@ func TestGitleaksScan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.run
 			g := &Gitleaks{ensure: tc.ensure, run: r.run}
-			res := g.Scan(context.Background(), engine.Project{Root: "/work/proj"})
+			res := g.Scan(context.Background(), engine.Project{Root: dir})
 			if res.Status != tc.wantStatus || len(res.Findings) != tc.wantN || res.Tool != "gitleaks" {
 				t.Fatalf("result = %+v", res)
 			}
@@ -253,14 +254,15 @@ func TestGitleaksScan(t *testing.T) {
 }
 
 func TestGitleaksArgv(t *testing.T) {
+	dir := t.TempDir()
 	r := &fakeRun{report: []byte("[]")}
 	g := &Gitleaks{ensure: okEnsure, run: r.run}
-	g.Scan(context.Background(), engine.Project{Root: "/work/proj"})
+	g.Scan(context.Background(), engine.Project{Root: dir})
 	if r.gotBin != "/cache/tool" {
 		t.Fatalf("ran %q, not the toolchain binary", r.gotBin)
 	}
 	args := strings.Join(r.gotArgs, " ")
-	for _, want := range []string{"dir /work/proj", "--report-format json", "--redact", "--exit-code 0"} {
+	for _, want := range []string{"dir " + dir, "--report-format json", "--redact", "--exit-code 0"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("argv %q lacks %q", args, want)
 		}
@@ -268,6 +270,7 @@ func TestGitleaksArgv(t *testing.T) {
 }
 
 func TestOSVScan(t *testing.T) {
+	dir := t.TempDir()
 	report := readFixture(t, "osv.json")
 	cases := []struct {
 		name       string
@@ -290,7 +293,7 @@ func TestOSVScan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.run
 			o := &OSV{ensure: tc.ensure, run: r.run, dbDir: "/cache/osv-db"}
-			res := o.Scan(context.Background(), engine.Project{Root: "/work/proj"})
+			res := o.Scan(context.Background(), engine.Project{Root: dir})
 			if res.Status != tc.wantStatus || len(res.Findings) != tc.wantN || res.Tool != "osv-scanner" {
 				t.Fatalf("result = %+v", res)
 			}
@@ -302,9 +305,10 @@ func TestOSVScan(t *testing.T) {
 }
 
 func TestOSVArgvIsOffline(t *testing.T) {
+	dir := t.TempDir()
 	r := &fakeRun{stdout: []byte(`{"results":[]}`)}
 	o := &OSV{ensure: okEnsure, run: r.run, dbDir: "/cache/osv-db"}
-	o.Scan(context.Background(), engine.Project{Root: "/work/proj"})
+	o.Scan(context.Background(), engine.Project{Root: dir})
 	args := strings.Join(r.gotArgs, " ")
 	// Offline is a privacy guarantee: without it package names go to osv.dev.
 	for _, want := range []string{"scan source -r", "--format json", "--offline", "--download-offline-databases"} {
@@ -312,7 +316,7 @@ func TestOSVArgvIsOffline(t *testing.T) {
 			t.Errorf("argv %q lacks %q", args, want)
 		}
 	}
-	if r.gotArgs[len(r.gotArgs)-1] != "/work/proj" {
+	if r.gotArgs[len(r.gotArgs)-1] != dir {
 		t.Errorf("root not last argv: %v", r.gotArgs)
 	}
 	if !reflect.DeepEqual(r.gotEnv, []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/cache/osv-db"}) {
@@ -322,11 +326,41 @@ func TestOSVArgvIsOffline(t *testing.T) {
 
 func TestRelativeRootBecomesAbsolute(t *testing.T) {
 	// A directory literally named like a flag must reach the tool as a path, not an option.
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("--config=evil.toml", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r := &fakeRun{report: []byte("[]")}
 	g := &Gitleaks{ensure: okEnsure, run: r.run}
-	g.Scan(context.Background(), engine.Project{Root: "--config=evil.toml"})
+	if res := g.Scan(context.Background(), engine.Project{Root: "--config=evil.toml"}); res.Status != engine.StatusPass {
+		t.Fatalf("result = %+v", res)
+	}
 	if !filepath.IsAbs(r.gotArgs[1]) {
 		t.Fatalf("root passed as %q", r.gotArgs[1])
+	}
+}
+
+func TestMissingRootIsNotChecked(t *testing.T) {
+	// A tool pointed at a missing path may report zero findings; that must not become a pass.
+	missing := filepath.Join(t.TempDir(), "gone")
+	file := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{missing, file} {
+		gr := &fakeRun{report: []byte("[]")}
+		or := &fakeRun{stdout: []byte(`{"results":[]}`)}
+		for _, s := range []engine.Scanner{
+			&Gitleaks{ensure: okEnsure, run: gr.run},
+			&OSV{ensure: okEnsure, run: or.run},
+		} {
+			if res := s.Scan(context.Background(), engine.Project{Root: root}); res.Status != engine.StatusNotChecked {
+				t.Errorf("%s on %s: %+v", s.Name(), root, res)
+			}
+		}
+		if gr.gotArgs != nil || or.gotArgs != nil {
+			t.Errorf("tool ran on invalid root %s", root)
+		}
 	}
 }
 

@@ -81,13 +81,26 @@ func stderrTail(b []byte) string {
 	return s
 }
 
-// absRoot makes the scan root absolute. Besides giving tools a stable path, it guarantees the root
-// argument starts with "/" so a directory named like "--flag" cannot be parsed as an option.
+// absRoot makes the scan root absolute and requires it to be an existing directory. Absolute means
+// the argument starts with "/", so a directory named like "--flag" cannot be parsed as an option.
+// The existence check matters for honesty: a tool given a missing path may report zero findings,
+// which would turn "scanned nothing" into a pass.
 func absRoot(root string) (string, error) {
 	if root == "" {
 		root = "."
 	}
-	return filepath.Abs(root)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", abs)
+	}
+	return abs, nil
 }
 
 // relPath reports a tool's path relative to the scan root, falling back to the path as given.
