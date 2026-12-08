@@ -1,7 +1,7 @@
 // DELIBERATELY VULNERABLE test fixture for Shipwise e2e tests. Do not copy, do not deploy.
 const express = require("express");
-const _ = require("lodash");
 const db = require("./db");
+const { userNames } = require("./users");
 const config = require("./config");
 
 const app = express();
@@ -13,7 +13,7 @@ app.get("/users", (req, res) => {
     if (err) {
       return res.status(500).send("error");
     }
-    res.json(_.map(rows, "name"));
+    res.json(userNames(rows));
   });
 });
 
