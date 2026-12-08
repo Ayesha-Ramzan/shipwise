@@ -1,0 +1,99 @@
+{
+  "_comment": "Machine-readable source of truth for the agent team. Ownership entries ending in '/' are directory prefixes; anything else is an exact file path. A path owned by nobody is orchestrator-owned.",
+  "base_branch": "main",
+  "orchestrator": {
+    "session_name": "orchestrator",
+    "persona": ".claude/team/personas/orchestrator.md",
+    "owns": [
+      "CLAUDE.md",
+      ".claude/",
+      ".github/pull_request_template.md",
+      ".github/ISSUE_TEMPLATE/",
+      "kb/",
+      "PLAN.md",
+      "README.md",
+      "LICENSE",
+      "SECURITY.md",
+      ".gitignore"
+    ]
+  },
+  "agents": {
+    "core": {
+      "branch": "agent/core",
+      "persona": ".claude/team/personas/core.md",
+      "label": "agent:core",
+      "summary": "CLI entry and commands, stack detection, the scan pipeline (parallel runner, Finding model, dedupe, ranking, score), cache, config, and the fix-proof loop (apply, re-test, revert)",
+      "owns": [
+        "cmd/",
+        "internal/cli/",
+        "internal/detect/",
+        "internal/engine/",
+        "internal/fixproof/",
+        "internal/config/",
+        "internal/cache/",
+        "go.mod",
+        "go.sum",
+        "kb/modules/core.md"
+      ]
+    },
+    "scanners": {
+      "branch": "agent/scanners",
+      "persona": ".claude/team/personas/scanners.md",
+      "label": "agent:scanners",
+      "summary": "Wrappers for external scanners (Semgrep, Gitleaks, OSV-Scanner, Ruff, Biome, Lizard, Hadolint, Trivy) and the toolchain that downloads them with pinned versions and sha256 checks; built-in checks (security headers, auth-per-route, cross-layer contract)",
+      "owns": [
+        "internal/scanners/",
+        "internal/toolchain/",
+        "internal/checks/",
+        "kb/modules/scanners.md"
+      ]
+    },
+    "agent": {
+      "branch": "agent/agent",
+      "persona": ".claude/team/personas/agent.md",
+      "label": "agent:agent",
+      "summary": "Everything a coding agent uses: the MCP server (shipwise mcp), `shipwise init` (detects Claude Code / Cursor / Codex and installs MCP config, skills and rules), and the skills pack content",
+      "owns": [
+        "internal/mcp/",
+        "internal/initcmd/",
+        "skillpack/",
+        "kb/modules/agent.md"
+      ]
+    },
+    "report": {
+      "branch": "agent/report",
+      "persona": ".claude/team/personas/report.md",
+      "label": "agent:report",
+      "summary": "Reports: terminal UI, before/after score report, HTML, JSON and SARIF output, the OWASP/ASVS checklist view, README badge",
+      "owns": [
+        "internal/report/",
+        "kb/modules/report.md"
+      ]
+    },
+    "qa": {
+      "branch": "agent/qa",
+      "persona": ".claude/team/personas/qa.md",
+      "label": "agent:qa",
+      "summary": "Test fixtures (deliberately vulnerable sample apps), end-to-end tests, CI workflows, release (goreleaser, signing, install script), Makefile",
+      "owns": [
+        "testdata/",
+        "e2e/",
+        ".github/workflows/",
+        ".goreleaser.yaml",
+        "Makefile",
+        "scripts/",
+        "install.sh",
+        "kb/modules/qa.md"
+      ]
+    }
+  },
+  "frozen": {
+    "_comment": "Nothing frozen.",
+    "paths": []
+  },
+  "models": {
+    "_comment": "Inherited owner rule (Kraveil 2026-10-23): agents run Sonnet at effort medium; the orchestrator's review catches the rest.",
+    "orchestrator": "opus",
+    "agent_default": "sonnet"
+  }
+}

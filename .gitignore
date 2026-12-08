@@ -1,0 +1,13 @@
+/bin/
+/dist/
+*.test
+*.out
+.claude/worktrees/
+.claude/team/state/
+.claude/team/runtime/
+__pycache__/
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
