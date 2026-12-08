@@ -248,6 +248,10 @@ func TestCounters(t *testing.T) {
 			t.Errorf("%s: got %d/%d, want %d/%d", c.name, p, f, c.pass, c.failed)
 		}
 	}
+	events := `{"Action":"run","Test":"TestA"}` + "\n" + `{"Action":"output","Test":"TestA","Output":"--- FAIL: TestA\n"}` + "\n" + "calc.go:3:1: syntax error\n"
+	if got := string(goJSONText([]byte(events))); got != "--- FAIL: TestA\ncalc.go:3:1: syntax error\n" {
+		t.Errorf("goJSONText = %q: users must see plain test output, not JSON events", got)
+	}
 	if got := pytestNotChecked(5, ""); got == "" {
 		t.Error("pytest exit 5 must be not_checked")
 	}

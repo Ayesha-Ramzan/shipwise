@@ -151,7 +151,11 @@ func runStep(ctx context.Context, root string, timeout time.Duration, c command,
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	r := runArgv(cctx, root, []string{"CI=1", "NO_COLOR=1", "FORCE_COLOR=0"}, c.argv...)
-	st.Duration, st.Output = r.Duration, tail(r.Output, 4000)
+	shown := r.Output
+	if c.display != nil {
+		shown = c.display(r.Output)
+	}
+	st.Duration, st.Output = r.Duration, tail(shown, 4000)
 	if count != nil {
 		st.Passed, st.Failed = count(string(r.Output))
 	}

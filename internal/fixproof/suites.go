@@ -22,6 +22,8 @@ type command struct {
 	// notChecked inspects a finished run and names a reason when the run did not actually check
 	// anything (pytest missing, no tests collected) — otherwise "".
 	notChecked func(exit int, out string) string
+	// display turns machine output (go test -json) back into what a person reads; nil = as is.
+	display func(out []byte) []byte
 }
 
 // suite is one ecosystem's build and test commands at the project root.
@@ -59,7 +61,7 @@ func (goSuite) build([]string) *command {
 }
 
 func (goSuite) full() command {
-	return command{name: "tests (go)", argv: []string{"go", "test", "-json", "-count=1", "./..."}, count: countGoJSON}
+	return command{name: "tests (go)", argv: []string{"go", "test", "-json", "-count=1", "./..."}, count: countGoJSON, display: goJSONText}
 }
 
 // related tests the packages that contain changed .go files. A go.mod/go.sum change can affect
@@ -79,7 +81,26 @@ func (goSuite) related(changed []string) *command {
 	}
 	slices.Sort(pkgs)
 	argv := append([]string{"go", "test", "-json", "-count=1"}, slices.Compact(pkgs)...)
-	return &command{name: "tests (go)", argv: argv, count: countGoJSON}
+	return &command{name: "tests (go)", argv: argv, count: countGoJSON, display: goJSONText}
+}
+
+// goJSONText rebuilds the plain `go test` output from -json events. Lines that are not events
+// (build errors are printed as plain text) are kept as they are.
+func goJSONText(out []byte) []byte {
+	var b strings.Builder
+	for _, line := range strings.Split(string(out), "\n") {
+		var ev struct{ Action, Output string }
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			if line != "" {
+				b.WriteString(line + "\n")
+			}
+			continue
+		}
+		if ev.Action == "output" {
+			b.WriteString(ev.Output)
+		}
+	}
+	return []byte(b.String())
 }
 
 func countGoJSON(out string) (int, int) {
