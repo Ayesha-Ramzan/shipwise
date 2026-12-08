@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,11 @@ var (
 	ErrDirty = errors.New("target files have uncommitted changes")
 	// ErrPending: an earlier fix was interrupted and its journal still holds the original files.
 	ErrPending = errors.New("an interrupted fix must be recovered first (shipwise fix --recover)")
+	// ErrRestoreFailed: the tree may still hold (part of) the patch; the journal is kept for Recover.
+	ErrRestoreFailed = errors.New("restoring the original files failed")
+	// ErrJournalLeft: a proven fix was kept but its journal could not be removed. Recover would
+	// undo the good fix, so the journal must be deleted by hand.
+	ErrJournalLeft = errors.New("the fix is kept, but its undo journal could not be removed")
 )
 
 // ApplyOptions tune Apply. The zero value is the safe default.
@@ -45,9 +51,11 @@ type Undo struct {
 }
 
 // Files are the changed paths, slash-separated and relative to the root.
-func (u *Undo) Files() []string {
-	out := make([]string, len(u.j.Files))
-	for i, f := range u.j.Files {
+func (u *Undo) Files() []string { return pathsOf(u.j) }
+
+func pathsOf(j journal) []string {
+	out := make([]string, len(j.Files))
+	for i, f := range j.Files {
 		out[i] = f.Path
 	}
 	return out
@@ -59,7 +67,10 @@ func (u *Undo) Commit() error {
 		return nil
 	}
 	u.done = true
-	return removeJournal(u.journal)
+	if err := removeJournal(u.journal); err != nil {
+		return fmt.Errorf("%w: delete %s by hand (do NOT run --recover: it would undo this fix): %v", ErrJournalLeft, u.journal, err)
+	}
+	return nil
 }
 
 // Restore puts every touched file back byte-for-byte with its mode and mtime, removes files and
@@ -70,7 +81,7 @@ func (u *Undo) Restore() error {
 		return nil
 	}
 	if err := restore(u.root, u.j); err != nil {
-		return err
+		return fmt.Errorf("%w (journal kept at %s; run shipwise fix --recover): %v", ErrRestoreFailed, u.journal, err)
 	}
 	u.done = true
 	return removeJournal(u.journal)
@@ -128,6 +139,11 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 		if err != nil {
 			return nil, err
 		}
+		// The temp name must be free now, so that any such file found later (after a crash) is
+		// provably ours and restore may delete it.
+		if _, err := os.Lstat(tempName(abs)); err == nil {
+			return nil, fmt.Errorf("%w: %s is in the way; remove it first", ErrPatch, tempName(fd.Path))
+		}
 		snap := snapshot{Path: fd.Path}
 		old := ""
 		switch info, err := os.Lstat(abs); {
@@ -173,7 +189,7 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 	slices.SortFunc(j.CreatedDirs, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
 
 	if !opts.AllowDirty {
-		dirty, err := gitDirty(ctx, realRoot, (&Undo{j: j}).Files())
+		dirty, err := gitDirty(ctx, realRoot, pathsOf(j))
 		if err != nil {
 			return nil, fmt.Errorf("%w: cannot tell whether the files are committed (%v); commit first or use --allow-dirty", ErrDirty, err)
 		}
@@ -188,7 +204,7 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 	u := &Undo{root: realRoot, journal: jpath, j: j}
 	fail := func(cause error) (*Undo, error) {
 		if rerr := u.Restore(); rerr != nil {
-			return nil, fmt.Errorf("%w; restoring the original files ALSO failed: %v (journal kept at %s, run shipwise fix --recover)", cause, rerr, jpath)
+			return nil, fmt.Errorf("%w; %w", cause, rerr) // rerr wraps ErrRestoreFailed
 		}
 		return nil, cause
 	}
@@ -252,6 +268,12 @@ func Recover(root, journalDir string) (bool, error) {
 	if j.Root != realRoot {
 		return false, fmt.Errorf("journal %s belongs to %s, not %s", jpath, j.Root, realRoot)
 	}
+	// A damaged or edited journal must not steer writes outside the project.
+	for _, p := range append(pathsOf(j), j.CreatedDirs...) {
+		if _, err := safeTarget(realRoot, p); err != nil || p == "" || path.IsAbs(p) {
+			return false, fmt.Errorf("journal %s has an unsafe path %q; not restoring", jpath, p)
+		}
+	}
 	u := &Undo{root: realRoot, journal: jpath, j: j}
 	return true, u.Restore()
 }
@@ -276,6 +298,10 @@ func restore(root string, j journal) error {
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		s := j.Files[i]
 		abs := filepath.Join(root, filepath.FromSlash(s.Path))
+		// Left by a crash inside writeAtomic; Apply checked the name was free, so it is ours.
+		if err := os.Remove(tempName(abs)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 		if !s.Existed {
 			if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
@@ -332,15 +358,21 @@ func within(root, p string) bool {
 	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
 }
 
+// tempName is the one temp file writeAtomic uses for path. A fixed name (not CreateTemp's random
+// one) lets restore find and remove what a crash mid-write left behind.
+func tempName(p string) string {
+	return filepath.Join(filepath.Dir(p), "."+filepath.Base(p)+".shipwise-tmp")
+}
+
 // writeAtomic replaces path with data via a temp file in the same directory and a rename, so a
 // crash leaves either the old or the new content, never a torn file. Chmod after creation because
 // the umask would otherwise change the mode.
 func writeAtomic(path string, data []byte, mode fs.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".shipwise-*")
+	name := tempName(path)
+	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
 	_, werr := tmp.Write(data)
 	serr := tmp.Sync()
 	cerr := tmp.Close()

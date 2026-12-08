@@ -50,15 +50,11 @@ func Prove(ctx context.Context, p engine.Project, patch []byte, baseline []engin
 	proof.Outcome = VerifyWith(ctx, p, proof.Changed, baseline, opts.Verify)
 	if proof.Outcome.Proven {
 		proof.Kept = true
-		if err := u.Commit(); err != nil {
-			// The change is proven and stays; only the journal could not be removed. Leaving it
-			// would make --recover undo a good fix, so this must be loud.
-			return proof, fmt.Errorf("fix kept, but its undo journal could not be removed: %w", err)
-		}
-		return proof, nil
+		// Commit's error wraps ErrJournalLeft: the fix stays, but --recover would undo it.
+		return proof, u.Commit()
 	}
 	if err := u.Restore(); err != nil {
-		return proof, fmt.Errorf("verification failed and restoring the original files ALSO failed: %w; run shipwise fix --recover", err)
+		return proof, fmt.Errorf("verification failed and %w", err) // wraps ErrRestoreFailed
 	}
 	return proof, nil
 }

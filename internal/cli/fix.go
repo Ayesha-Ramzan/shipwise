@@ -20,7 +20,7 @@ import (
 // Exit codes of `shipwise fix`: 0 only when the fix is in the tree, proven.
 const (
 	ExitNotKept       = 1 // declined, or verification failed and the tree was restored
-	ExitRestoreFailed = 3 // the tree may still hold the patch: run shipwise fix --recover
+	ExitRestoreFailed = 3 // needs the user: restore failed (run --recover) or a kept fix left its journal
 )
 
 // maxPatch bounds a patch file; a fix is small, and the whole patch is held in memory twice.
@@ -133,6 +133,14 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	}
 	fmt.Fprintln(stdout, "\nApplying and verifying…")
 	proof, err := fixproof.Prove(ctx, project, patch, baseline, opts)
+	// Checked first: Apply's own mid-write restore can fail too, and then Changed is empty.
+	if errors.Is(err, fixproof.ErrRestoreFailed) {
+		if len(proof.Changed) > 0 {
+			printOutcome(stdout, proof)
+		}
+		fmt.Fprintf(stderr, "\nshipwise fix: %v\nYour files may still contain the change. Run `shipwise fix --recover` to restore them.\n", err)
+		return ExitRestoreFailed
+	}
 	if err != nil && len(proof.Changed) == 0 {
 		// Refused before anything was written.
 		fmt.Fprintf(stderr, "shipwise fix: %v\n", err)
@@ -142,11 +150,10 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 		return ExitNotKept
 	}
 	printOutcome(stdout, proof)
-	if err != nil {
+	if errors.Is(err, fixproof.ErrJournalLeft) {
+		// The proven fix is in the tree, but the next run would offer --recover, which undoes it.
 		fmt.Fprintf(stderr, "\nshipwise fix: %v\n", err)
-		if !proof.Kept {
-			return ExitRestoreFailed
-		}
+		return ExitRestoreFailed
 	}
 	if !proof.Kept {
 		fmt.Fprintln(stdout, "\nFix reverted: your files are exactly as they were before.")
