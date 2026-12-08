@@ -347,6 +347,29 @@ func TestEnsurePathToolsOnlyWithOptIn(t *testing.T) {
 	}
 }
 
+func TestEnsurePathOnlyTool(t *testing.T) {
+	// A tool with no verifiable build (semgrep) must never be downloaded, and runs from PATH only
+	// with the opt-in; without it the error carries the install hint.
+	m := &Manager{
+		CacheDir: t.TempDir(),
+		Pins:     map[string]Pin{"semgrep": Pins["semgrep"]},
+		GOOS:     "linux", GOARCH: "amd64",
+		LookPath: func(string) (string, error) { return "/usr/bin/semgrep", nil },
+	}
+	_, err := m.Ensure(context.Background(), "semgrep")
+	if !errors.Is(err, ErrNoVerifiedBuild) || !strings.Contains(err.Error(), "pipx install semgrep") {
+		t.Fatalf("err = %v", err)
+	}
+	m.UsePath = true
+	if p, err := m.Ensure(context.Background(), "semgrep"); err != nil || p != "/usr/bin/semgrep" {
+		t.Fatalf("opt-in ignored: %q %v", p, err)
+	}
+	m.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	if _, err := m.Ensure(context.Background(), "semgrep"); !errors.Is(err, ErrNoVerifiedBuild) {
+		t.Fatalf("missing PATH tool: %v", err)
+	}
+}
+
 func TestEnsureUnknownTool(t *testing.T) {
 	f := newFixture(t, nil, http.StatusOK, KindRaw, "")
 	if _, err := f.m.Ensure(context.Background(), "nope"); !errors.Is(err, ErrUnknownTool) {
@@ -372,7 +395,7 @@ func TestDefaultReadsOptIn(t *testing.T) {
 // TestPinsComplete guards the table itself: every tool covers the four platforms the product
 // supports, over https, with a well-formed sha256.
 func TestPinsComplete(t *testing.T) {
-	for _, tool := range []string{"gitleaks", "osv-scanner"} {
+	for _, tool := range []string{"gitleaks", "osv-scanner", "ruff", "biome"} {
 		p, ok := Pins[tool]
 		if !ok {
 			t.Fatalf("%s not pinned", tool)

@@ -25,6 +25,7 @@ import (
 var (
 	ErrUnknownTool         = errors.New("tool is not pinned")
 	ErrUnsupportedPlatform = errors.New("no pinned build for this platform")
+	ErrNoVerifiedBuild     = errors.New("no verifiable build to download")
 	ErrDownload            = errors.New("download failed")
 	ErrTooLarge            = errors.New("download exceeds size limit")
 	ErrChecksumMismatch    = errors.New("sha256 mismatch")
@@ -89,6 +90,9 @@ func (m *Manager) Ensure(ctx context.Context, tool string) (string, error) {
 		if p, err := m.LookPath(pin.Binary); err == nil {
 			return p, nil
 		}
+	}
+	if len(pin.Assets) == 0 {
+		return "", fmt.Errorf("toolchain: %s: %w: %s", tool, ErrNoVerifiedBuild, pin.InstallHint)
 	}
 	platform := m.GOOS + "/" + m.GOARCH
 	asset, ok := pin.Assets[platform]
