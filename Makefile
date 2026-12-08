@@ -11,7 +11,7 @@ test:
 	$(GO) test ./...
 
 # Builds the binary and scans testdata/fixtures; downloads pinned tools on first run (network).
-# SHIPWISE_E2E_REQUIRE_TOOLS=1 makes a tool that is unregistered or not_checked a failure.
+# SHIPWISE_E2E_REQUIRE_TOOLS=gitleaks,osv-scanner (or "all") makes those tools failing to run an error.
 e2e:
 	$(GO) test -tags e2e -count=1 -v ./e2e/...
 

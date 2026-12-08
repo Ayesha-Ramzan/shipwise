@@ -17,7 +17,7 @@ updated: 2026-12-09
 - `.github/workflows/ci.yml` — job `test` (lint, unit tests, build) and job `e2e` (e2e + self-scan, cache of `~/.cache/shipwise/{tools,osv-db}`).
 
 ## Public interfaces
-- `SHIPWISE_E2E_REQUIRE_TOOLS=1` — e2e fails when an expected tool is unregistered or `not_checked` (default: logged as `GATED`).
+- `SHIPWISE_E2E_REQUIRE_TOOLS=<tool,tool|all>` — e2e fails when a listed tool is unregistered or `not_checked` (otherwise logged as `GATED`). CI requires `gitleaks,osv-scanner,ruff`; semgrep is PATH opt-in only, so it gates in CI.
 - Adding a fixture: new dir under `testdata/fixtures/` with a README listing its findings, plus one row in the `fixtures` table in `e2e/scan_test.go`.
 
 ## Verify

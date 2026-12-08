@@ -4,8 +4,9 @@
 // checks the JSON report (schema_version 1) as a black box. Run with: go test -tags e2e ./e2e/...
 //
 // Tools are downloaded on first use (network allowed here, never in unit tests). A tool that is not
-// registered yet, or reports not_checked, is logged as GATED and does not fail the run — unless
-// SHIPWISE_E2E_REQUIRE_TOOLS=1, which turns every gated expectation into a failure.
+// registered, or reports not_checked, is logged as GATED and does not fail the run — unless it is
+// required by SHIPWISE_E2E_REQUIRE_TOOLS: a comma-separated tool list, or "all". CI lists the tools
+// Shipwise downloads itself, so a broken download cannot turn the run green by gating everything.
 package e2e
 
 import (
@@ -119,6 +120,8 @@ var fixtures = []struct {
 			{Tool: "gitleaks", Category: "secret", File: "settings.py", Rule: "gitlab-pat"},
 			{Tool: "osv-scanner", Category: "dependency", File: "requirements.txt", Title: "flask@0.12.2"},
 			{Tool: "semgrep", Category: "security", File: "app.py"},
+			{Tool: "ruff", Category: "security", File: "app.py", Rule: "S608"},
+			{Tool: "ruff", Category: "security", File: "settings.py", Rule: "S105"},
 		},
 	},
 	{
@@ -151,7 +154,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestFixtures(t *testing.T) {
-	requireTools := os.Getenv("SHIPWISE_E2E_REQUIRE_TOOLS") == "1"
+	required := requiredTools(os.Getenv("SHIPWISE_E2E_REQUIRE_TOOLS"))
 	for _, fx := range fixtures {
 		t.Run(fx.name, func(t *testing.T) {
 			rep, code := scan(t, fx.name)
@@ -189,7 +192,7 @@ func TestFixtures(t *testing.T) {
 					gated = "tool did not run: " + reason
 				}
 				if gated != "" {
-					if requireTools {
+					if required(w.Tool) {
 						t.Errorf("expected %s, but %s", w, gated)
 					} else {
 						t.Logf("GATED %s: %s", w, gated)
@@ -286,6 +289,22 @@ func checkInvariants(t *testing.T, rep report, code int) {
 	if want := map[bool]int{true: 1, false: 0}[high]; code != want {
 		t.Errorf("exit code %d, want %d (high/critical finding present: %v)", code, want, high)
 	}
+}
+
+// requiredTools parses SHIPWISE_E2E_REQUIRE_TOOLS: "" requires none, "all" every tool, otherwise a
+// comma-separated list of tool names.
+func requiredTools(env string) func(tool string) bool {
+	env = strings.TrimSpace(env)
+	if env == "all" {
+		return func(string) bool { return true }
+	}
+	set := map[string]bool{}
+	for _, t := range strings.Split(env, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			set[t] = true
+		}
+	}
+	return func(tool string) bool { return set[tool] }
 }
 
 func checkStatus(rep report, tool string) (status, reason string, registered bool) {
