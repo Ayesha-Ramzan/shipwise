@@ -14,8 +14,8 @@ import (
 )
 
 type env struct {
-	project, home string
-	onPath        map[string]bool
+	project, home, codexHome string
+	onPath                   map[string]bool
 }
 
 func newEnv(t *testing.T, onPath ...string) *env {
@@ -31,7 +31,7 @@ func (e *env) run(t *testing.T, input string, args ...string) (int, string) {
 	var out, errb bytes.Buffer
 	args = append([]string{"--dir", e.project}, args...) // a later --dir in args wins
 	code := Run(args, Options{
-		Home: e.home, In: strings.NewReader(input), Out: &out, Err: &errb,
+		Home: e.home, CodexHome: e.codexHome, In: strings.NewReader(input), Out: &out, Err: &errb,
 		LookPath: func(name string) (string, error) {
 			if e.onPath[name] {
 				return "/usr/bin/" + name, nil
@@ -192,6 +192,52 @@ func TestMalformedConfigRefusedOthersApplied(t *testing.T) {
 	}
 	if !strings.Contains(read(t, filepath.Join(e.project, ".cursor", "rules", "shipwise.mdc")), markerStart) {
 		t.Error("the rules file was not written although only mcp.json was refused")
+	}
+}
+
+func TestMalformedConfigPerAgent(t *testing.T) {
+	cases := []struct {
+		agent, file, body string
+		home              bool
+	}{
+		{"claude", ".mcp.json", `{"mcpServers": [}`, false},
+		{"codex", filepath.Join(".codex", "config.toml"), "mcp_servers = { db = {} }\n", true},
+		{"windsurf", filepath.Join(".codeium", "windsurf", "mcp_config.json"), "{,}", true},
+		{"gemini", filepath.Join(".gemini", "settings.json"), "{\n  // theme\n  \"theme\": \"dark\"\n}\n", false},
+	}
+	for _, c := range cases {
+		e := newEnv(t)
+		base := e.project
+		if c.home {
+			base = e.home
+		}
+		path := filepath.Join(base, c.file)
+		write(t, path, c.body)
+		code, out := e.run(t, "", "--agent", c.agent, "--yes")
+		if code != 1 || !strings.Contains(out, "REFUSED") {
+			t.Errorf("%s: code %d\n%s", c.agent, code, out)
+		}
+		if read(t, path) != c.body {
+			t.Errorf("%s: malformed config changed", c.agent)
+		}
+		if _, err := os.Stat(path + ".shipwise.bak"); err == nil {
+			t.Errorf("%s: backup written for a refused file", c.agent)
+		}
+	}
+}
+
+func TestCodexHome(t *testing.T) {
+	e := newEnv(t)
+	e.codexHome = t.TempDir()
+	code, out := e.run(t, "", "--yes")
+	if code != 0 || !strings.Contains(out, "Found codex ($CODEX_HOME)") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	if !strings.Contains(read(t, filepath.Join(e.codexHome, "config.toml")), "[mcp_servers.shipwise]") {
+		t.Error("config.toml not written to $CODEX_HOME")
+	}
+	if _, err := os.Stat(filepath.Join(e.home, ".codex")); err == nil {
+		t.Error("wrote ~/.codex although CODEX_HOME is set")
 	}
 }
 

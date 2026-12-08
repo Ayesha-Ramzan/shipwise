@@ -136,12 +136,19 @@ func indentUnit(b []byte) string {
 	return "  "
 }
 
+// TOML keys may be bare or quoted: mcp_servers, "mcp_servers" and 'mcp_servers' are the same key.
+const (
+	tomlServersKey = `(?:"mcp_servers"|'mcp_servers'|mcp_servers)`
+	tomlOurKey     = `(?:"shipwise"|'shipwise'|shipwise)`
+)
+
 var (
-	tomlTable     = regexp.MustCompile(`(?m)^\s*\[\s*mcp_servers\s*\.\s*(?:"shipwise"|'shipwise'|shipwise)\s*\]`)
-	tomlDotted    = regexp.MustCompile(`(?m)^\s*mcp_servers\s*\.\s*(?:"shipwise"|'shipwise'|shipwise)\s*[.=]`)
-	tomlInline    = regexp.MustCompile(`(?m)^\s*mcp_servers\s*=`)
+	tomlTable     = regexp.MustCompile(`(?m)^\s*\[\s*` + tomlServersKey + `\s*\.\s*` + tomlOurKey + `\s*\]`)
+	tomlDotted    = regexp.MustCompile(`(?m)^\s*` + tomlServersKey + `\s*\.\s*` + tomlOurKey + `\s*[.=]`)
+	tomlInline    = regexp.MustCompile(`(?m)^\s*` + tomlServersKey + `\s*=`)
+	tomlServers   = regexp.MustCompile(`^` + tomlServersKey + `$`)
 	tomlHeader    = regexp.MustCompile(`^\s*\[\s*([^\]]+?)\s*\]`)
-	tomlServerKey = regexp.MustCompile(`^\s*(?:"shipwise"|'shipwise'|shipwise)\s*[.=]`)
+	tomlServerKey = regexp.MustCompile(`^\s*` + tomlOurKey + `\s*[.=]`)
 )
 
 const tomlEntry = "[mcp_servers.shipwise]\ncommand = \"shipwise\"\nargs = [\"mcp\"]\n"
@@ -174,10 +181,10 @@ func inMCPServersTable(s string) bool {
 	section := ""
 	for _, line := range strings.Split(s, "\n") {
 		if m := tomlHeader.FindStringSubmatch(line); m != nil {
-			section = strings.ReplaceAll(m[1], " ", "")
+			section = strings.TrimSpace(m[1])
 			continue
 		}
-		if section == "mcp_servers" && tomlServerKey.MatchString(line) {
+		if tomlServers.MatchString(section) && tomlServerKey.MatchString(line) {
 			return true
 		}
 	}

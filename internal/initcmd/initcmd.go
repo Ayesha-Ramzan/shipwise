@@ -26,18 +26,20 @@ const (
 
 // Options are the environment init works in. Main fills them from the real one; tests use temp dirs.
 type Options struct {
-	Project  string // project directory; skills, rules and project MCP configs go here
-	Home     string // user's home; user-level configs (Codex, Windsurf) go here
-	LookPath func(string) (string, error)
-	In       io.Reader // answers to the confirmation prompt
-	Out      io.Writer
-	Err      io.Writer
+	Project string // project directory; skills, rules and project MCP configs go here
+	Home    string // user's home; user-level configs (Windsurf) go here
+	// CodexHome is $CODEX_HOME, where Codex reads config.toml; empty means ~/.codex.
+	CodexHome string
+	LookPath  func(string) (string, error)
+	In        io.Reader // answers to the confirmation prompt
+	Out       io.Writer
+	Err       io.Writer
 }
 
 // Main runs `shipwise init [--agent list|all] [--dir path] [--dry-run] [--yes]`.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
-	return Run(args, Options{Home: home, LookPath: exec.LookPath, In: stdin, Out: stdout, Err: stderr})
+	return Run(args, Options{Home: home, CodexHome: os.Getenv("CODEX_HOME"), LookPath: exec.LookPath, In: stdin, Out: stdout, Err: stderr})
 }
 
 // Run is Main with an explicit environment.

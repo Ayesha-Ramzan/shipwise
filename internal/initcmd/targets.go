@@ -44,7 +44,7 @@ var agents = []agent{
 	{
 		name: "codex", binary: "codex", homeDirs: []string{".codex"},
 		plan: func(p *planner) {
-			p.tomlServer(p.home(".codex", "config.toml"))
+			p.tomlServer(p.codexConfig())
 			p.skills(p.proj(".agents", "skills"))
 			p.rules(p.proj("AGENTS.md"), "")
 		},
@@ -76,6 +76,9 @@ func agentNames() []string {
 
 // detect says whether an agent looks installed, and why.
 func (a agent) detect(o Options) (bool, string) {
+	if a.name == "codex" && o.CodexHome != "" && isDir(o.CodexHome) {
+		return true, "$CODEX_HOME"
+	}
 	if a.binary != "" && o.LookPath != nil {
 		if path, err := o.LookPath(a.binary); err == nil {
 			return true, path
@@ -130,6 +133,14 @@ func (p *planner) home(elem ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{p.o.Home}, elem...)...)
+}
+
+// codexConfig is where Codex reads its config: $CODEX_HOME/config.toml, default ~/.codex/config.toml.
+func (p *planner) codexConfig() string {
+	if p.o.CodexHome != "" {
+		return filepath.Join(p.o.CodexHome, "config.toml")
+	}
+	return p.home(".codex", "config.toml")
 }
 
 // edit plans one file change computed by f from the current (or already planned) content.

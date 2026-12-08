@@ -42,7 +42,7 @@ Add to Claude Code: `claude mcp add shipwise -- shipwise mcp` (run in the projec
 |---|---|---|---|---|
 | claude | `claude` on PATH, `~/.claude`, `./.claude` | `.mcp.json` | `.claude/skills/` | `CLAUDE.md` |
 | cursor | `cursor`, `~/.cursor`, `./.cursor` | `.cursor/mcp.json` | — | `.cursor/rules/shipwise.mdc` (`alwaysApply: true`) |
-| codex | `codex`, `~/.codex` | `~/.codex/config.toml` `[mcp_servers.shipwise]` | `.agents/skills/` | `AGENTS.md` |
+| codex | `codex`, `~/.codex`, `$CODEX_HOME` | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) `[mcp_servers.shipwise]` | `.agents/skills/` | `AGENTS.md` |
 | windsurf | `windsurf`, `~/.codeium/windsurf` | `~/.codeium/windsurf/mcp_config.json` | `.agents/skills/` | `.windsurf/rules/shipwise.md` (`trigger: always_on`) |
 | gemini | `gemini`, `~/.gemini`, `./.gemini` | `.gemini/settings.json` | — | `GEMINI.md` |
 
