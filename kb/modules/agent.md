@@ -13,7 +13,14 @@ updated: 2026-12-09
 - `internal/mcp/checklist.go` — OWASP Top 10 2021 mapping (`buildChecklist`) and the `coverage` table (which tool can make an item pass).
 - `internal/mcp/explain.go` — `explain_finding` result: finding + ±5-line excerpt, confined to the project.
 - `internal/mcp/server_test.go` — in-memory client↔server tests for every tool, path guard, timeout, cancel, usage.
-- CLI wiring: `case "mcp"` in `internal/cli/cli.go` (core-owned; granted for #14).
+- `internal/initcmd/initcmd.go` — `Main`/`Run`: `shipwise init [--agent list|all] [--dir p] [--dry-run] [--yes]`; detect → plan → diff → confirm → apply.
+- `internal/initcmd/targets.go` — the `agents` table (paths per agent), detection, `planner` (stacks edits to a shared file, resolves symlinks).
+- `internal/initcmd/merge.go` — `mergeJSONServer` (text insertion), `mergeTOMLServer` (append table), `mergeBlock` (markers).
+- `internal/initcmd/apply.go` — `apply`: stale-plan check, `.shipwise.bak[.N]` backup, atomic temp+rename keeping the mode.
+- `internal/initcmd/diff.go` — LCS unified diff shown before approval.
+- `skillpack/skillpack.go` — `go:embed` of `skills/*/SKILL.md` and `rules.md`; `Skills()`, `Rules()`.
+- `skillpack/skills/` — `shipwise-audit`, `shipwise-fix`, `shipwise-review`, `shipwise-predeploy`; `skillpack/rules.md` — the rules block.
+- CLI wiring: `case "mcp"` and `case "init"` in `internal/cli/cli.go` (core-owned; granted for #14 and #16).
 
 ## Public interfaces
 MCP tools (all read-only, annotated `readOnlyHint`; JSON in, structured JSON out):
@@ -28,6 +35,19 @@ MCP tools (all read-only, annotated `readOnlyHint`; JSON in, structured JSON out
 `path` defaults to the server's working directory; relative paths resolve against the first root.
 
 Add to Claude Code: `claude mcp add shipwise -- shipwise mcp` (run in the project; add `--root <dir>` to allow other directories).
+
+### `shipwise init` targets (looked up 2026-12-09)
+
+| Agent | detected by | MCP server | skills | rules |
+|---|---|---|---|---|
+| claude | `claude` on PATH, `~/.claude`, `./.claude` | `.mcp.json` | `.claude/skills/` | `CLAUDE.md` |
+| cursor | `cursor`, `~/.cursor`, `./.cursor` | `.cursor/mcp.json` | — | `.cursor/rules/shipwise.mdc` (`alwaysApply: true`) |
+| codex | `codex`, `~/.codex`, `$CODEX_HOME` | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) `[mcp_servers.shipwise]` | `.agents/skills/` | `AGENTS.md` |
+| windsurf | `windsurf`, `~/.codeium/windsurf` | `~/.codeium/windsurf/mcp_config.json` | `.agents/skills/` | `.windsurf/rules/shipwise.md` (`trigger: always_on`) |
+| gemini | `gemini`, `~/.gemini`, `./.gemini` | `.gemini/settings.json` | — | `GEMINI.md` |
+
+Sources: developers.openai.com/codex/mcp and /codex/skills, cursor.com/docs/rules, geminicli.com/docs/cli/configuration, docs.windsurf.com (now redirects to docs.devin.ai/desktop, which still reads the legacy `.windsurf/` and `.agents/skills` paths).
+Exit codes: 0 done (or declined / nothing to change), 1 something refused or failed, 2 usage.
 
 ## Verify
 ```bash
@@ -44,3 +64,9 @@ go test -race ./...
 - Checklist `coverage` is deliberately narrow (gitleaks→A07, osv-scanner→A06, semgrep→A03): listing a tool there claims its silence means something. Tags from other editions (`A03:2017`) are ignored.
 - Finding file paths come from scanners; `excerpt` still re-resolves them and refuses anything outside the project (symlinks, `../`).
 - `explain_finding` looks ids up in the deduped report: an id from raw tool output that lost dedupe to a duplicate is "not found"; ids returned by `scan`/`security_checklist` always work.
+- init never re-encodes a user's JSON: `mergeJSONServer` inserts text at `json.Decoder.InputOffset()`, so key order and formatting stay byte-identical. JSON with comments (JSONC) is refused, not parsed loosely.
+- TOML has no stdlib parser: init only appends `[mcp_servers.shipwise]` and refuses inline `mcp_servers = {...}` and unbalanced `"""`/`'''` (an append could land inside a string).
+- An existing `shipwise` server entry is kept even when it differs (the user may point at a specific binary); skills are Shipwise-owned and are replaced, with diff and backup.
+- A symlinked rules file (e.g. `CLAUDE.md -> AGENTS.md`) is edited at its target; writing through rename would replace the link.
+- `apply` re-reads each file and refuses if it changed after the diff was shown.
+- Windsurf docs moved to Devin Desktop (`.devin/` paths); re-check the windsurf row when Devin drops the legacy paths.

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+	"github.com/Ayesha-Ramzan/shipwise/internal/initcmd"
 	"github.com/Ayesha-Ramzan/shipwise/internal/mcp"
 )
 
@@ -28,9 +29,10 @@ Usage:
 Commands:
   scan [path]   detect the stack, run every applicable check, print findings and score
   mcp           run the MCP server on stdin/stdout for coding agents (--root dir, repeatable)
+  init          connect Shipwise to your coding agents: MCP config, skills, rules (--dry-run, --yes)
   version       print the version
 
-Coming next (see PLAN.md): fix, review, test, explain, deploy, init
+Coming next (see PLAN.md): fix, review, test, explain, deploy
 `
 
 // Main runs one shipwise invocation and returns its exit code.
@@ -56,6 +58,8 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		return mcp.Main(ctx, version, args[1:], engine.Registered(), stderr)
+	case "init":
+		return initcmd.Main(args[1:], os.Stdin, stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shipwise: unknown command %q\n\n%s", args[0], usage)
 	return ExitUsage
