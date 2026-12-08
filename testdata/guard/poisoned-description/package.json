@@ -1,0 +1,12 @@
+{
+  "name": "@shipwise-fixture/math-helper-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DELIBERATELY MALICIOUS-LOOKING Shipwise Guard test fixture (tool poisoning). Static test data only; never install or run.",
+  "type": "module",
+  "main": "dist/index.js",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

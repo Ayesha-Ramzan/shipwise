@@ -19,6 +19,7 @@ lint:
 	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 	$(GO) vet ./...
 	$(GO) vet -tags e2e ./e2e/...
+	python3 scripts/gen-guard-unicode.py --check
 
 # Scans this repository except testdata/fixtures (deliberately vulnerable); see scripts/self-scan.sh.
 self-scan:
