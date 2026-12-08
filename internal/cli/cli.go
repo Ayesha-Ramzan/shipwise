@@ -1,0 +1,55 @@
+// Package cli wires the shipwise commands. cmd/shipwise only forwards os.Args here, so every
+// command is testable with plain writers.
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+
+	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+)
+
+// Exit codes. 1 is reserved for "the scan found high or critical problems", so CI can gate on it.
+const (
+	ExitOK       = 0
+	ExitFindings = 1
+	ExitUsage    = 2
+)
+
+const usage = `shipwise: ship with proof, not hope
+
+Usage:
+  shipwise <command> [flags]
+
+Commands:
+  scan [path]   detect the stack, run every applicable check, print findings and score
+  version       print the version
+
+Coming next (see PLAN.md): fix, review, test, explain, deploy, init, mcp
+`
+
+// Main runs one shipwise invocation and returns its exit code.
+func Main(version string, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return ExitUsage
+	}
+	switch args[0] {
+	case "version", "--version", "-v":
+		fmt.Fprintf(stdout, "shipwise %s\n", version)
+		return ExitOK
+	case "help", "--help", "-h":
+		fmt.Fprint(stdout, usage)
+		return ExitOK
+	case "scan":
+		// Ctrl-C cancels running scanners; they then report not_checked instead of vanishing.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return Scan(ctx, args[1:], engine.Registered(), stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "shipwise: unknown command %q\n\n%s", args[0], usage)
+	return ExitUsage
+}
