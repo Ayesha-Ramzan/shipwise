@@ -4,6 +4,9 @@
   "private": true,
   "description": "DELIBERATELY VULNERABLE test fixture for Shipwise e2e tests. Do not deploy.",
   "main": "app.js",
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
     "express": "4.21.2",
     "lodash": "4.17.15"
