@@ -28,11 +28,13 @@ Usage:
 
 Commands:
   scan [path]   detect the stack, run every applicable check, print findings and score
+  fix           apply a change and keep it only if build, tests and re-scan pass
+                (--patch file.diff [--finding ID] [--yes] [--quick|--deep] [--recover])
   mcp           run the MCP server on stdin/stdout for coding agents (--root dir, repeatable)
   init          connect Shipwise to your coding agents: MCP config, skills, rules (--dry-run, --yes)
   version       print the version
 
-Coming next (see PLAN.md): fix, review, test, explain, deploy
+Coming next (see PLAN.md): review, test, explain, deploy
 `
 
 // Main runs one shipwise invocation and returns its exit code.
@@ -53,6 +55,12 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		return Scan(ctx, args[1:], engine.Registered(), stdout, stderr)
+	case "fix":
+		// Ctrl-C cancels verification, which then restores the files. The handler stays installed
+		// until Fix returns, so a second Ctrl-C cannot kill the process mid-restore.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return Fix(ctx, args[1:], engine.Registered(), os.Stdin, stdout, stderr)
 	case "mcp":
 		// The protocol owns stdin/stdout; mcp.Main logs to stderr only.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
