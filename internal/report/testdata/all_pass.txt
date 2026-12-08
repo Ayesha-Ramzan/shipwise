@@ -1,0 +1,18 @@
+Shipwise scan report
+Project:  /work/shop
+Stack:    languages javascript; frameworks express
+Date:     2026-12-09
+
+Score — known checks passing
+  overall      100/100   2 pass · 0 fail · 0 not checked
+  bug          100/100   1 pass · 0 fail · 0 not checked
+  secret       100/100   1 pass · 0 fail · 0 not checked
+  A check that did not run counts as not passing.
+
+Findings (0)
+  none reported by the checks that ran
+
+Not checked (0)
+  none — every check that applies ran
+
+Checks: 2 ran · 2 pass · 0 fail · 0 not checked

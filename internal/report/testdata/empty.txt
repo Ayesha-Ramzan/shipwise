@@ -1,0 +1,15 @@
+Shipwise scan report
+Project:  /work/empty
+Stack:    languages none detected; frameworks none detected
+Date:     2026-12-09
+
+Score — known checks passing
+  not available — no check ran, so nothing was checked
+
+Findings (0)
+  none reported — but no check ran, so this means nothing
+
+Not checked (0)
+  everything — no check ran (no scanner applies or none is installed)
+
+Checks: 0 ran · 0 pass · 0 fail · 0 not checked

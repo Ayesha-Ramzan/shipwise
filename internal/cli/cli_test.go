@@ -71,14 +71,14 @@ func TestScan(t *testing.T) {
 		{
 			name: "no scanners: everything not checked, no score",
 			args: []string{dir}, code: 0,
-			inStdout: []string{"languages go", "0 ran of 0 registered", "Score: not available", "everything — no scanners"},
+			inStdout: []string{"languages go", "Checks: 0 ran", "not available — no check ran", "everything — no check ran"},
 		},
 		{
 			name:     "high finding exits 1",
 			args:     []string{dir},
 			scanners: []engine.Scanner{stub{name: "s", res: engine.Result{Status: engine.StatusFail, Findings: []engine.Finding{finding(engine.SeverityHigh, 1)}}}},
 			code:     1,
-			inStdout: []string{"[high] app.js:1  problem", "Score: 0/100", "Findings: 1"},
+			inStdout: []string{"HIGH (1)", "1. problem", "Where:    app.js:1", "overall      0/100", "Findings (1)"},
 		},
 		{
 			name: "duplicate findings merged, medium exits 0",
@@ -89,7 +89,7 @@ func TestScan(t *testing.T) {
 				stub{name: "c", res: engine.Result{Status: engine.StatusPass}},
 			},
 			code:     0,
-			inStdout: []string{"Findings: 1", "[medium] app.js:2", "Score: 33/100"},
+			inStdout: []string{"Findings (1)", "MEDIUM (1)", "app.js:2", "overall      33/100"},
 		},
 		{
 			name: "timeout is not checked, never pass",
@@ -99,11 +99,20 @@ func TestScan(t *testing.T) {
 				stub{name: "ok", res: engine.Result{Status: engine.StatusPass}},
 			},
 			code:     0,
-			inStdout: []string{"1 pass, 0 fail, 1 not checked", "Score: 50/100", "- slow: timed out"},
+			inStdout: []string{"Checks: 1 ran · 1 pass · 0 fail · 1 not checked", "overall      50/100", "- slow: timed out"},
 		},
 		{name: "missing path", args: []string{filepath.Join(dir, "nope")}, code: 2, inStderr: "not a readable directory"},
 		{name: "file path", args: []string{notADir}, code: 2, inStderr: "not a readable directory"},
 		{name: "two paths", args: []string{dir, dir}, code: 2, inStderr: "at most one path"},
+		{
+			name:     "json format",
+			args:     []string{"--format", "json", dir},
+			scanners: []engine.Scanner{stub{name: "s", res: engine.Result{Status: engine.StatusFail, Findings: []engine.Finding{finding(engine.SeverityHigh, 1)}}}},
+			code:     1,
+			inStdout: []string{`"schema_version": 1`, `"label": "known checks passing"`, `"severity": "high"`},
+		},
+		{name: "bad format", args: []string{"--format", "xml", dir}, code: 2, inStderr: "--format must be terminal or json"},
+		{name: "unwritable output", args: []string{"--output", filepath.Join(dir, "nope", "r.json"), dir}, code: 2, inStderr: "cannot write report"},
 		{name: "bad timeout", args: []string{"--timeout", "0s", dir}, code: 2, inStderr: "must be positive"},
 	}
 	for _, c := range cases {
@@ -124,5 +133,25 @@ func TestScan(t *testing.T) {
 				t.Errorf("stderr missing %q: %s", c.inStderr, errb.String())
 			}
 		})
+	}
+}
+
+func TestScanOutputFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "report.json")
+	var out, errb bytes.Buffer
+	code := Scan(context.Background(), []string{"--format", "json", "--output", path, dir}, nil, &out, &errb)
+	if code != ExitOK {
+		t.Fatalf("exit %d, stderr: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "Report written to "+path) {
+		t.Errorf("stdout should say where the report went: %q", out.String())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"schema_version": 1`) || strings.Contains(string(data), "\x1b[") {
+		t.Errorf("report file must be plain JSON:\n%s", data)
 	}
 }

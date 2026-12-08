@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "tool": "shipwise",
+  "generated_at": "2026-12-09T10:30:00Z",
+  "project": {
+    "root": "/work/shop",
+    "languages": [
+      "javascript"
+    ],
+    "frameworks": [
+      "express"
+    ]
+  },
+  "score": {
+    "label": "known checks passing",
+    "overall": {
+      "pass": 1,
+      "fail": 4,
+      "not_checked": 1,
+      "total": 6,
+      "percent": 16
+    },
+    "categories": [
+      {
+        "category": "bug",
+        "pass": 2,
+        "fail": 0,
+        "not_checked": 1,
+        "total": 3,
+        "percent": 66
+      },
+      {
+        "category": "dependency",
+        "pass": 0,
+        "fail": 1,
+        "not_checked": 0,
+        "total": 1,
+        "percent": 0
+      },
+      {
+        "category": "secret",
+        "pass": 0,
+        "fail": 1,
+        "not_checked": 0,
+        "total": 1,
+        "percent": 0
+      },
+      {
+        "category": "security",
+        "pass": 0,
+        "fail": 2,
+        "not_checked": 0,
+        "total": 2,
+        "percent": 0
+      }
+    ]
+  },
+  "summary": {
+    "ran": 5,
+    "pass": 1,
+    "fail": 4,
+    "not_checked": 1,
+    "findings": 3
+  },
+  "checks": [
+    {
+      "tool": "semgrep",
+      "status": "fail",
+      "findings": 1
+    },
+    {
+      "tool": "other",
+      "status": "fail",
+      "findings": 1
+    },
+    {
+      "tool": "gitleaks",
+      "status": "fail",
+      "findings": 1
+    },
+    {
+      "tool": "osv-scanner",
+      "status": "fail",
+      "findings": 1
+    },
+    {
+      "tool": "biome",
+      "status": "pass",
+      "findings": 0
+    },
+    {
+      "tool": "ruff",
+      "status": "not_checked",
+      "reason": "ruff not installed",
+      "findings": 0
+    }
+  ],
+  "findings": [
+    {
+      "id": "semgrep|sqli|src/db.js:12",
+      "tool": "semgrep",
+      "rule_id": "sqli",
+      "title": "SQL query built from user input",
+      "risk": "An attacker can read or change any row in the database.",
+      "solution": "Use a parameterized query.",
+      "severity": "critical",
+      "category": "security",
+      "location": {
+        "file": "src/db.js",
+        "line": 12
+      },
+      "cwe": [
+        "CWE-89"
+      ],
+      "owasp": [
+        "A03:2021"
+      ]
+    },
+    {
+      "id": "gitleaks|aws-key|.env:3",
+      "tool": "gitleaks",
+      "rule_id": "aws-key",
+      "title": "AWS access key committed",
+      "risk": "Anyone with the repo can use the key.",
+      "solution": "Revoke the key and load it from the environment.",
+      "severity": "high",
+      "category": "secret",
+      "location": {
+        "file": ".env",
+        "line": 3
+      }
+    },
+    {
+      "id": "osv|GHSA-x|package-lock.json",
+      "tool": "osv-scanner",
+      "rule_id": "GHSA-x",
+      "title": "lodash 4.17.20 has a known prototype pollution bug",
+      "risk": "",
+      "solution": "",
+      "severity": "medium",
+      "category": "dependency",
+      "location": {
+        "file": "package-lock.json"
+      }
+    }
+  ],
+  "not_checked": [
+    {
+      "tool": "ruff",
+      "reason": "ruff not installed"
+    }
+  ]
+}
