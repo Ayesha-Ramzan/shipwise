@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "weather": {
+      "command": "npx",
+      "args": ["-y", "@shipwise-fixture/weather-mcp@latest"]
+    },
+    "time": {
+      "command": "uvx",
+      "args": ["shipwise-fixture-time-mcp"]
+    },
+    "search": {
+      "command": "npx",
+      "args": ["-y", "@shipwise-fixture/search-mcp@2.1.0"],
+      "env": {
+        "SEARCH_API_KEY": "FAKE_KEY_shipwise_fixture_9f3c2a7b41d84e06c5"
+      }
+    },
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@shipwise-fixture/filesystem-mcp@1.0.0", "/"]
+    },
+    "notes-a": {
+      "command": "node",
+      "args": ["./servers/notes-a/index.js"]
+    },
+    "notes-b": {
+      "command": "node",
+      "args": ["./servers/notes-b/index.js"]
+    }
+  }
+}

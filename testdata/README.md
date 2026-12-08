@@ -10,5 +10,8 @@ clearly marked, and they carry no allow comments because the scanners must find 
 | `fixtures/python-flask/` | vulnerable dependency, SQL injection, fake GitLab token |
 | `fixtures/clean-go/` | must produce zero findings |
 
+`guard/` holds the Shipwise Guard fixtures: malicious-looking and clean MCP servers, skills and
+agent configs. They are static data and are never run; see `guard/README.md` for the index.
+
 Each fixture's README lists the findings it must produce. Scanning this repository itself
-(`make self-scan`) leaves out `testdata/fixtures/` only; see `kb/modules/qa.md`.
+(`make self-scan`) leaves out `testdata/fixtures/` and `testdata/guard/` only; see `kb/modules/qa.md`.
