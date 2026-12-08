@@ -1,0 +1,2 @@
+# DELIBERATELY VULNERABLE test fixture for Shipwise e2e tests: flask 0.12.2 has published advisories.
+flask==0.12.2
