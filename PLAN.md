@@ -54,8 +54,16 @@ Ideas we take (reimplemented, not copied): false-positive filtering (VulnSink), 
 
 | Phase | Outcome | Modules |
 |---|---|---|
-| 1 | `shipwise scan`: stack detection, toolchain, Semgrep/Gitleaks/OSV/Biome/Ruff wrappers, dedupe, score, terminal + JSON report | core, scanners, report, qa |
+| 1 ✅ | `shipwise scan`: stack detection, toolchain, Gitleaks/OSV/Semgrep/Biome/Ruff, dedupe, score, terminal + JSON report, fixtures + e2e + CI | core, scanners, report, qa |
 | 2 | `shipwise mcp` + `shipwise init` + skills pack | agent |
 | 3 | `shipwise fix` with fix proof; smart test selection | core |
-| 4 | cross-layer analysis, deploy checks, live API/frontend tests, before/after HTML report | scanners, report |
-| 5 | release: goreleaser, signing, install script, marketplace listings | qa |
+| 4 | **Shipwise Guard** (`shipwise guard`): scan MCP servers, skills and agent configs before trusting them | all |
+| 5 | cross-layer analysis, deploy checks, live API/frontend tests, before/after HTML report | scanners, report |
+| 6 | release: goreleaser, signing, install script, marketplace listings | qa |
+| 7 | Guard public registry (static site of grades) with responsible disclosure | qa, report |
+
+**Why Guard is Phase 4 (owner decision 2026-12-09):** it reuses Phase 1 (pipeline, Semgrep/OSV
+wrappers, report) and Phase 2 (MCP tools, `init` skills), and does not need fix proof, so it lands
+right after Phase 3 instead of waiting for cross-layer work. Its fixtures (qa) start early because qa is
+idle; other Guard packets wait for in-flight work. The registry is deliberately last: a wrong public
+"F" grade can damage a maintainer, so the scanner must be proven first. Spec: `kb/plans/guard.md`.
