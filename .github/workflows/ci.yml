@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only token: CI never writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned by commit SHA (tag in the comment): a moved tag cannot change what runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt and go vet
+        run: make lint
+      - name: go test
+        run: make test
+      - name: build
+        run: make build
+
+  e2e:
+    name: end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Pinned scanner binaries and the osv-scanner offline database. A restored binary is still
+      # re-verified against its sha256 by internal/toolchain, so the cache cannot swap a tool.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/shipwise/tools
+            ~/.cache/shipwise/osv-db
+          key: shipwise-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/toolchain/pins.go') }}
+          restore-keys: |
+            shipwise-tools-${{ runner.os }}-${{ runner.arch }}-
+      - name: e2e against testdata/fixtures
+        # Tools Shipwise downloads itself must run here; semgrep is PATH opt-in only, so it may gate.
+        env:
+          SHIPWISE_E2E_REQUIRE_TOOLS: gitleaks,osv-scanner,ruff
+        run: make e2e
+      # Self-scan leaves out testdata/fixtures only (deliberately vulnerable, fake secrets).
+      - name: scan this repository
+        run: make self-scan
