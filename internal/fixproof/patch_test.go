@@ -82,6 +82,15 @@ func TestParseAndApply(t *testing.T) {
 	}
 }
 
+func TestParsePatchFormatPatchEmail(t *testing.T) {
+	// git format-patch: commit message prose before, signature after. Both are not changes.
+	p := "From abc Mon Sep 17 00:00:00 2001\nSubject: [PATCH] fix\n\n- explain the fix\n---\n x | 2 +-\n\ndiff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n-- \n2.47.0\n"
+	fds, err := ParsePatch([]byte(p))
+	if err != nil || len(fds) != 1 || fds[0].Path != "x" {
+		t.Fatalf("got %+v, %v", fds, err)
+	}
+}
+
 func TestParsePatchCreateDelete(t *testing.T) {
 	fds, err := ParsePatch([]byte("--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+x\n+y\n--- a/old.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n"))
 	if err != nil {
@@ -109,6 +118,10 @@ func TestParsePatchRefuses(t *testing.T) {
 		"duplicate":     "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+c\n",
 		"backslash":     "--- a/x\\y\n+++ b/x\\y\n@@ -1 +1 @@\n-a\n+b\n",
 		"no hunks":      "--- a/x\n+++ b/x\n",
+		// Self-review #3: what is applied must be exactly what was shown.
+		"more lines than the header": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c\n",
+		"empty file creation hidden": "diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n",
+		"empty file deletion at end": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/e b/e\ndeleted file mode 100644\n",
 	}
 	for name, p := range cases {
 		if _, err := ParsePatch([]byte(p)); !errors.Is(err, ErrPatch) {

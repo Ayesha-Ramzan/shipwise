@@ -38,9 +38,34 @@ func ParsePatch(data []byte) ([]FileDiff, error) {
 	var files []FileDiff
 	var cur *FileDiff
 	seen := map[string]bool{}
+	// What the user approves must be exactly what is applied, so lines that would change a file
+	// but are not part of a parsed hunk are errors, never skipped.
+	afterHunk := false
+	// A git block without ---/+++ (an empty file created or deleted) would otherwise vanish.
+	inGitBlock, gitBlockHasHeader := false, false
+	endGitBlock := func() error {
+		if inGitBlock && !gitBlockHasHeader {
+			return fmt.Errorf("%w: a file change without content (empty file created or deleted) is not supported", ErrPatch)
+		}
+		return nil
+	}
 
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
+		if l == "-- \n" || l == "--\n" {
+			break // git format-patch signature: the diff is over
+		}
+		switch {
+		case strings.HasPrefix(l, "diff --git "):
+			if err := endGitBlock(); err != nil {
+				return nil, err
+			}
+			inGitBlock, gitBlockHasHeader, afterHunk = true, false, false
+			continue
+		case afterHunk && len(l) > 0 && (l[0] == '+' || l[0] == '-' || l[0] == ' ') &&
+			!(strings.HasPrefix(l, "--- ") && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "+++ ")):
+			return nil, fmt.Errorf("%w: line outside any hunk (the hunk header counts are wrong?): %q", ErrPatch, strings.TrimRight(l, "\r\n"))
+		}
 		switch {
 		case strings.HasPrefix(l, "GIT binary patch"), strings.HasPrefix(l, "Binary files "):
 			return nil, fmt.Errorf("%w: binary patches are not supported", ErrPatch)
@@ -59,6 +84,7 @@ func ParsePatch(data []byte) ([]FileDiff, error) {
 			seen[fd.Path] = true
 			files = append(files, fd)
 			cur = &files[len(files)-1]
+			gitBlockHasHeader, afterHunk = true, false
 			i++
 		case strings.HasPrefix(l, "@@"):
 			if cur == nil {
@@ -69,9 +95,13 @@ func ParsePatch(data []byte) ([]FileDiff, error) {
 				return nil, err
 			}
 			cur.Hunks = append(cur.Hunks, h)
+			afterHunk = true
 			i = next - 1
 		}
-		// Everything else (diff --git, index, new/deleted file mode, prose) carries nothing we need.
+		// Everything else (index, new/deleted file mode, prose) carries nothing we need.
+	}
+	if err := endGitBlock(); err != nil {
+		return nil, err
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("%w: no file changes found", ErrPatch)
