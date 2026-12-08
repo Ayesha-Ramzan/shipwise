@@ -7,10 +7,11 @@ updated: 2026-12-09
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-09: Phase 1 `shipwise scan` merged: #3 pipeline, #5 toolchain, #9 report, #11 Gitleaks/OSV/Semgrep/Biome/Ruff, #13 fixtures+e2e+CI (green). Real scan finds fake AWS key + lodash CVEs.
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## In flight
-- scanners #6 register + Semgrep/Biome/Ruff · qa 10 fixtures+e2e+CI (merged: #3 #5 #9)
+- scanners #12 fast OSV + grouped deps · agent #14 MCP server (Phase 2 started)
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
 1. core: stack detection + parallel runner + dedupe + score
