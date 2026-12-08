@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -69,28 +70,27 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if missing := o.ensureDBs(ctx, lockfileEcosystems(root)); len(missing) > 0 {
 		return notChecked(tool, "%s", strings.Join(missing, "; "))
 	}
-	// --offline: osv-scanner matches against the local databases and makes no network request.
-	// Without it, every package name and version of the project is sent to the osv.dev API, which
-	// would break "nothing about the user's project leaves the machine unless they opt in".
-	args := []string{
-		"scan", "source", "-r",
-		"--format", "json",
-		"--offline",
-		root,
+	// Fast path: give osv-scanner databases that hold only the advisories for this project's
+	// packages. If it cannot be prepared, scan with the full databases: slower, same result.
+	dbDir := o.dbDir
+	if tmp, err := os.MkdirTemp("", "shipwise-osv-*"); err == nil {
+		defer os.RemoveAll(tmp)
+		if filtered, ok := o.filteredDB(ctx, bin, root, tmp); ok {
+			dbDir = filtered
+		}
 	}
-	env := []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + o.dbDir}
-	stdout, stderr, code, err := o.run(ctx, command{bin: bin, args: args, env: env})
+	stdout, stderr, code, err := o.osv(ctx, bin, root, dbDir)
 	if err != nil {
 		return notChecked(tool, "osv-scanner did not finish: %v", err)
 	}
 	// A lockfile we did not predict (e.g. deep in the tree) needs a database we did not fetch.
 	// osv-scanner only logs that and may still exit cleanly, which would silently skip those
-	// packages, so fetch what it named and run once more.
+	// packages, so fetch what it named and run once more against the full databases.
 	if need := missingDBs(stderr); len(need) > 0 {
 		if missing := o.ensureDBs(ctx, need); len(missing) > 0 {
 			return notChecked(tool, "%s", strings.Join(missing, "; "))
 		}
-		stdout, stderr, code, err = o.run(ctx, command{bin: bin, args: args, env: env})
+		stdout, stderr, code, err = o.osv(ctx, bin, root, o.dbDir)
 		if err != nil {
 			return notChecked(tool, "osv-scanner did not finish: %v", err)
 		}
@@ -114,6 +114,136 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 		return notChecked(tool, "osv-scanner reported vulnerabilities but none could be parsed")
 	}
 	return done(tool, findings, engine.CategoryDependency)
+}
+
+// osv runs osv-scanner --offline against the databases in dbDir. --offline means it matches
+// locally and makes no network request; without it, every package name and version of the
+// project is sent to the osv.dev API, which would break "nothing about the user's project leaves
+// the machine unless they opt in".
+func (o *OSV) osv(ctx context.Context, bin, root, dbDir string, extra ...string) ([]byte, []byte, int, error) {
+	args := []string{"scan", "source", "-r", "--format", "json", "--offline"}
+	args = append(args, extra...)
+	args = append(args, root)
+	env := []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + dbDir}
+	return o.run(ctx, command{bin: bin, args: args, env: env})
+}
+
+// filterDB is implemented by toolchain.VulnDB.
+type filterDB interface {
+	WriteFiltered(ecosystem string, names []string, dst string) error
+}
+
+// maxListRounds bounds the package-listing passes: each round adds an empty database for an
+// ecosystem osv-scanner asked for; real projects use a handful.
+const maxListRounds = 8
+
+// filteredDB prepares the fast path. osv-scanner's matcher loads, for each ecosystem, exactly the
+// advisories whose affected package name equals one of the project's package names, but it
+// decodes the whole database to find them (~45 s for npm). Here:
+//  1. osv-scanner lists the project's packages (--all-packages) against EMPTY databases: fast;
+//  2. Shipwise writes per-ecosystem zips with only the advisories for those names (by index);
+//  3. the real scan runs against them and gets the same matches.
+//
+// Any doubt returns ok=false and the caller uses the full databases.
+func (o *OSV) filteredDB(ctx context.Context, bin, root, tmp string) (string, bool) {
+	f, ok := o.db.(filterDB)
+	if !ok {
+		return "", false
+	}
+	empty := filepath.Join(tmp, "empty")
+	var stdout []byte
+	have := map[string]bool{}
+	for round := 0; ; round++ {
+		out, stderr, code, err := o.osv(ctx, bin, root, empty, "--all-packages")
+		if err != nil {
+			return "", false
+		}
+		// A missing database makes osv-scanner exit 127 (general error), so look for that first.
+		need := missingDBs(stderr)
+		if len(need) == 0 {
+			if code != osvExitClean && code != osvExitVulns {
+				return "", false // includes 128 "no packages": the full run reports that properly
+			}
+			stdout = out
+			break
+		}
+		if round == maxListRounds {
+			return "", false
+		}
+		for _, eco := range need {
+			if have[eco] || toolchain.WriteEmpty(filepath.Join(empty, "osv-scalibr", eco, "all.zip")) != nil {
+				return "", false
+			}
+			have[eco] = true
+		}
+	}
+	pkgs, ok := packagesByEcosystem(stdout)
+	if !ok {
+		return "", false
+	}
+	ecos := make([]string, 0, len(pkgs))
+	for eco := range pkgs {
+		ecos = append(ecos, eco)
+	}
+	sort.Strings(ecos)
+	if missing := o.ensureDBs(ctx, ecos); len(missing) > 0 {
+		return "", false // the full run hits the same gap and reports not_checked
+	}
+	filtered := filepath.Join(tmp, "filtered")
+	for _, eco := range ecos {
+		if f.WriteFiltered(eco, pkgs[eco], filepath.Join(filtered, "osv-scalibr", eco, "all.zip")) != nil {
+			return "", false
+		}
+	}
+	return filtered, true
+}
+
+// packagesByEcosystem reads osv-scanner's --all-packages output. Each name is added with its
+// lowercase and PEP 503-normalised forms: extra advisories in the filtered zip are harmless
+// (osv-scanner still matches exactly), a missing one would be a silent false negative.
+// GIT and ecosystem-less packages are matched by repository URL, not name, so they disable
+// the fast path (ok=false).
+func packagesByEcosystem(stdout []byte) (map[string][]string, bool) {
+	var out struct {
+		Results *[]struct {
+			Packages []struct {
+				Package struct {
+					Name      string `json:"name"`
+					Ecosystem string `json:"ecosystem"`
+				} `json:"package"`
+			} `json:"packages"`
+		} `json:"results"`
+	}
+	if json.Unmarshal(stdout, &out) != nil || out.Results == nil {
+		return nil, false
+	}
+	sets := map[string]map[string]bool{}
+	for _, r := range *out.Results {
+		for _, p := range r.Packages {
+			eco, _, _ := strings.Cut(p.Package.Ecosystem, ":") // "Debian:12" → "Debian"
+			if eco == "" || eco == "GIT" || p.Package.Name == "" {
+				return nil, false
+			}
+			if sets[eco] == nil {
+				sets[eco] = map[string]bool{}
+			}
+			for _, n := range nameVariants(p.Package.Name) {
+				sets[eco][n] = true
+			}
+		}
+	}
+	res := make(map[string][]string, len(sets))
+	for eco, set := range sets {
+		res[eco] = sortedKeys(set)
+	}
+	return res, true
+}
+
+var pep503 = regexp.MustCompile(`[-_.]+`)
+
+func nameVariants(n string) []string {
+	lower := strings.ToLower(n)
+	return []string{n, lower, pep503.ReplaceAllString(lower, "-"), pep503.ReplaceAllString(lower, "_")}
 }
 
 // ensureDBs makes each ecosystem's database available. A refresh failure with an older copy on
