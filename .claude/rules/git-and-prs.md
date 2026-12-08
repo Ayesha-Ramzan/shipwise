@@ -9,6 +9,7 @@
 - PR description must include real verification output (commands + pass/fail counts), not claims.
 - Do not commit build output (`dist/`, binaries), local env files, secrets, or IDE files.
 - **Owner standing authorization (2026-12-09):** the orchestrator itself commits, pushes, opens PRs and merges them (squash) on `Ayesha-Ramzan/shipwise`, after its own `/review-pr` passes. No per-step "may I push?" question; it still asks before anything destructive (force-push, deleting branches that are not merged, rewriting history).
+- **Owner standing authorization (2026-12-09, continuous):** work runs through every phase of `PLAN.md` without stopping for owner approval: when a phase completes, the orchestrator assigns the next phase immediately. Ask the owner only for genuinely product-level decisions that `CLAUDE.md`/`PLAN.md` do not settle, or anything destructive.
 - **Commit as you go:** commit after every logical change, never one big commit at the end. Each commit has a precise message that says what changed and why (`<module>: <what>` + short body).
 - **Author is always Ayesha Ramzan** (git `user.name`/`user.email` already set). Claude must never appear as author, committer, `Co-Authored-By`, or in a PR/issue body, so GitHub's contributors list shows only Ayesha. Check `git log -1 --format='%an <%ae>'` before pushing; if the identity is wrong, stop and fix it, do not push.
 - Merge method: squash (orchestrator only). The agent then runs `/sync-after-merge`, which recreates its branch from the new `origin/main`.

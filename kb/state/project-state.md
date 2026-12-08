@@ -10,7 +10,7 @@ updated: 2026-12-09
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## In flight
-- core #1 scan pipeline · scanners #2 toolchain + Gitleaks/OSV (both started 2026-12-09)
+- scanners #6 register + Semgrep/Biome/Ruff · qa 10 fixtures+e2e+CI (merged: #3 #5 #9)
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
 1. core: stack detection + parallel runner + dedupe + score
