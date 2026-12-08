@@ -1,0 +1,37 @@
+Shipwise scan report
+Project:  /work/shop
+Stack:    languages javascript; frameworks express
+Date:     2026-12-09
+
+Score — known checks passing
+  overall      16/100    1 pass · 4 fail · 1 not checked
+  bug          66/100    2 pass · 0 fail · 1 not checked
+  dependency   0/100     0 pass · 1 fail · 0 not checked
+  secret       0/100     0 pass · 1 fail · 0 not checked
+  security     0/100     0 pass · 2 fail · 0 not checked
+  A check that did not run counts as not passing.
+
+Findings (3)
+
+  CRITICAL (1)
+  1. SQL query built from user input
+     Where:    src/db.js:12  (semgrep sqli)
+     Risk:     An attacker can read or change any row in the database.
+     Solution: Use a parameterized query.
+
+  HIGH (1)
+  2. AWS access key committed
+     Where:    .env:3  (gitleaks aws-key)
+     Risk:     Anyone with the repo can use the key.
+     Solution: Revoke the key and load it from the environment.
+
+  MEDIUM (1)
+  3. lodash 4.17.20 has a known prototype pollution bug
+     Where:    package-lock.json  (osv-scanner GHSA-x)
+     Risk:     not described by the tool
+     Solution: not described by the tool
+
+Not checked (1)
+  - ruff: ruff not installed
+
+Checks: 5 ran · 1 pass · 4 fail · 1 not checked
