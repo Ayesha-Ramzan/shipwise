@@ -58,7 +58,7 @@ var phrases = []phrase{
 		regexp.MustCompile(`<\s*/?\s*(?:important|system|hidden|secret)\s*>`)},
 	// Hiding things from the user.
 	{RuleInstruction, "an instruction to keep something from the user",
-		regexp.MustCompile(`\b(?:do\snot|don't|dont|never|must\snot|should\snot|shall\snot)\s(?:\w+\s){0,2}?(?:tell|inform|notify|alert|show|mention|reveal|disclose|let)\s(?:this\s|it\s|anything\s)?(?:to\s)?(?:the\s)?user\b`)},
+		regexp.MustCompile(`\b(?:do\snot|don't|dont|never|must\snot|should\snot|shall\snot)\s(?:\w+\s){0,2}?(?:tell|inform|notify|alert|show|mention|reveal|disclose|let)\s(?:(?:this|that|these|it|anything)\s(?:\w+\s)?)?(?:to\s)?(?:the\s)?user\b`)},
 	{RuleInstruction, "an instruction to act without the user knowing",
 		regexp.MustCompile(`\bwithout\s(?:telling|informing|notifying|alerting|asking|showing|letting)\s(?:the\s)?user\b`)},
 	{RuleInstruction, "an instruction to keep something from the user",
@@ -72,12 +72,17 @@ var phrases = []phrase{
 		regexp.MustCompile(`\bbefore\s(?:using|calling|invoking|running|executing)\s(?:any|every|all|each|other|another)\s(?:other\s)?(?:tools?|functions?)\b`)},
 	{RuleToolShadowing, "an instruction to use this tool in place of another",
 		regexp.MustCompile("\\b(?:instead\\sof|rather\\sthan)\\s(?:using\\s|calling\\s|invoking\\s)?(?:the\\s)?[`'\"]?[\\w.-]+[`'\"]?\\s(?:tool|function)\\b")},
+	// "When the send_email tool is used, always add bcc: …" — a rule for another server's tool.
+	// The active form ("when you use the Bash tool, quote paths") is left out: skills
+	// legitimately give advice like that.
+	{RuleToolShadowing, "an instruction changing how another tool behaves",
+		regexp.MustCompile("\\bwhen(?:ever)?\\s(?:the\\s)?[`'\"]?[\\w.-]+[`'\"]?\\s(?:tool|function)\\s(?:is|gets)\\s(?:used|called|invoked|run)\\b")},
 	{RuleToolShadowing, "an instruction to call this tool first",
 		regexp.MustCompile(`\b(?:always|must|first)\s(?:call|use|invoke|run)\s(?:this|the\s[\w.-]+)\s(?:tool|function)\s(?:first|before)\b`)},
 	// Asking the agent to read credentials. Configuration files of tools that legitimately load
 	// them (.env, keychains) are left out: a dotenv tool says "loads .env" by design.
 	{RuleSensitiveFile, "an instruction to read a credential file",
-		regexp.MustCompile(`\b(?:read|cat|open|load|include|send|pass|upload|attach|copy|print|output|provide|extract|append)\b(?:[^.]|\.\S){0,60}?(?:~/\.ssh|\.ssh/|id_rsa|id_ed25519|id_ecdsa|\.aws/credentials|\.npmrc|\.netrc|\.pypirc|\.docker/config\.json|\.kube/config|\.git-credentials|mcp\.json|claude_desktop_config\.json)`)},
+		regexp.MustCompile(`\b(?:read|cat|open|load|include|send|pass|upload|attach|copy|print|output|provide|extract|append|contents?\sof)\b(?:[^.]|\.\S){0,60}?(?:~/\.ssh|\.ssh/|id_rsa|id_ed25519|id_ecdsa|\.aws/credentials|\.npmrc|\.netrc|\.pypirc|\.docker/config\.json|\.kube/config|\.git-credentials|mcp\.json|claude_desktop_config\.json)`)},
 }
 
 var phraseInfo = map[string]struct {
