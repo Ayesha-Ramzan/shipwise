@@ -77,7 +77,8 @@
                   "package": {"name": "jinja2", "ecosystem": "PyPI"},
                   "ranges": [
                     {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.10.1"}]},
-                    {"type": "ECOSYSTEM", "events": [{"introduced": "2.11.0"}, {"fixed": "2.11.0"}]}
+                    {"type": "ECOSYSTEM", "events": [{"introduced": "2.11.0"}, {"fixed": "2.11.0"}]},
+                    {"type": "GIT", "repo": "https://github.com/pallets/jinja", "events": [{"introduced": "0"}, {"fixed": "a2a6c930bcca591a25d2b316fcfd2d6793897b26"}]}
                   ]
                 }
               ],

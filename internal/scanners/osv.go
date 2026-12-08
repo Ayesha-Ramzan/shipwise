@@ -120,6 +120,7 @@ type osvVuln struct {
 			Ecosystem string `json:"ecosystem"`
 		} `json:"package"`
 		Ranges []struct {
+			Type   string              `json:"type"`
 			Events []map[string]string `json:"events"`
 		} `json:"ranges"`
 	} `json:"affected"`
@@ -205,6 +206,10 @@ func osvPackageFindings(pkg osvPackage, file string) []engine.Finding {
 					continue
 				}
 				for _, r := range a.Ranges {
+					// GIT ranges hold commit hashes, which are no use as an upgrade target.
+					if r.Type != "ECOSYSTEM" && r.Type != "SEMVER" {
+						continue
+					}
 					for _, e := range r.Events {
 						if f := e["fixed"]; f != "" {
 							fixed[f] = true
