@@ -11,8 +11,7 @@ updated: 2026-12-09
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## In flight
-- scanners #12 fast OSV + grouped deps · agent #14 MCP server (Phase 2 started)
-- qa 17 Guard fixtures (G1). Guard = Phase 4, spec kb/plans/guard.md; G2–G7 assigned as deps land.
+- core #21 fix proof (decisions in #22; OSV proposer after scanners #23) · scanners #28 Guard supply-chain/config (then #23 Remedy). Merged since Phase 1: #15 MCP, #18 fast OSV, #20 init+skills, #25 #26 fixtures, #27 Guard text/rule checks. Next Guard: G2 core command, G4 report grade, G5 agent tools, G6 qa e2e, G7 live.
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
 1. core: stack detection + parallel runner + dedupe + score
