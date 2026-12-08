@@ -1,0 +1,108 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "/work/proj/requirements.txt",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "flask",
+            "version": "0.12.2",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-562c-5r94-xh97",
+              "summary": "Flask is vulnerable to Denial of Service via incorrect encoding of JSON data",
+              "aliases": ["CVE-2018-1000656", "PYSEC-2018-66"],
+              "affected": [
+                {
+                  "package": {"name": "flask", "ecosystem": "PyPI"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "0.12.3"}]}]
+                }
+              ],
+              "database_specific": {"severity": "HIGH", "cwe_ids": ["CWE-20"]}
+            },
+            {
+              "id": "PYSEC-2018-66",
+              "aliases": ["CVE-2018-1000656", "GHSA-562c-5r94-xh97"],
+              "affected": [
+                {
+                  "package": {"name": "flask", "ecosystem": "PyPI"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "0.12.3"}]}]
+                }
+              ]
+            },
+            {
+              "id": "GHSA-5wv5-4vpf-pj6m",
+              "summary": "Flask vulnerable to Denial of Service via memory usage",
+              "aliases": ["CVE-2019-1010083"],
+              "affected": [
+                {
+                  "package": {"name": "flask", "ecosystem": "PyPI"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.0"}]}]
+                }
+              ],
+              "database_specific": {"severity": "MODERATE", "cwe_ids": ["CWE-400"]}
+            }
+          ],
+          "groups": [
+            {
+              "ids": ["GHSA-562c-5r94-xh97", "PYSEC-2018-66"],
+              "aliases": ["CVE-2018-1000656", "GHSA-562c-5r94-xh97", "PYSEC-2018-66"],
+              "max_severity": "7.5"
+            },
+            {
+              "ids": ["GHSA-5wv5-4vpf-pj6m"],
+              "aliases": ["CVE-2019-1010083", "GHSA-5wv5-4vpf-pj6m"],
+              "max_severity": ""
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "jinja2",
+            "version": "2.10",
+            "ecosystem": "PyPI"
+          },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-462w-v97r-4m45",
+              "summary": "Jinja2 sandbox escape via string formatting",
+              "aliases": ["CVE-2019-10906"],
+              "affected": [
+                {
+                  "package": {"name": "jinja2", "ecosystem": "PyPI"},
+                  "ranges": [
+                    {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.10.1"}]},
+                    {"type": "ECOSYSTEM", "events": [{"introduced": "2.11.0"}, {"fixed": "2.11.0"}]}
+                  ]
+                }
+              ],
+              "database_specific": {"severity": "HIGH", "cwe_ids": ["CWE-138", "CWE-693"]}
+            },
+            {
+              "id": "OSV-TEST-NOFIX-1",
+              "summary": "Fixture-only advisory: not in any group, no fixed version, no severity",
+              "affected": [
+                {
+                  "package": {"name": "jinja2", "ecosystem": "PyPI"},
+                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}]
+                }
+              ]
+            }
+          ],
+          "groups": [
+            {
+              "ids": ["GHSA-462w-v97r-4m45"],
+              "aliases": ["CVE-2019-10906", "GHSA-462w-v97r-4m45"],
+              "max_severity": "9.8"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

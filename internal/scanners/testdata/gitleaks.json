@@ -1,0 +1,42 @@
+[
+ {
+  "RuleID": "github-pat",
+  "Description": "Uncovered a GitHub Personal Access Token, potentially leading to unauthorized repository access and sensitive content exposure.",
+  "StartLine": 2,
+  "EndLine": 2,
+  "StartColumn": 18,
+  "EndColumn": 57,
+  "Match": "REDACTED",
+  "Secret": "REDACTED",
+  "File": "/work/proj/src/config.py",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 5.2719283,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/work/proj/src/config.py:github-pat:2"
+ },
+ {
+  "RuleID": "stripe-access-token",
+  "Description": "Found a Stripe Access Token, posing a risk to payment processing services and sensitive financial data.",
+  "StartLine": 2,
+  "EndLine": 2,
+  "StartColumn": 21,
+  "EndColumn": 59,
+  "Match": "REDACTED\"",
+  "Secret": "REDACTED",
+  "File": "/work/proj/src/pay.js",
+  "SymlinkFile": "",
+  "Commit": "",
+  "Entropy": 4.932138,
+  "Author": "",
+  "Email": "",
+  "Date": "",
+  "Message": "",
+  "Tags": [],
+  "Fingerprint": "/work/proj/src/pay.js:stripe-access-token:2"
+ }
+]
