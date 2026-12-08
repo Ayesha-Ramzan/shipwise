@@ -1,0 +1,53 @@
+# Shipwise Guard rule pack: npm install scripts. These run automatically on `npm install`, before
+# the user has started the server or looked at its code. See guard-js.yaml for the metadata
+# convention. JSON test files cannot carry annotations; testdata/guard fixtures cover these.
+rules:
+  - id: guard-npm-install-script-download
+    languages: [json]
+    severity: ERROR
+    message: >-
+      An npm install script downloads and runs code (curl/wget piped to a shell, or similar).
+      It runs on `npm install` with the user's permissions, and what it runs can change at any
+      time without a new package version.
+    paths:
+      include: ["package.json", "**/package.json"]
+    metadata:
+      shipwise-id: guard/cap-install-script
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-494: Download of Code Without Integrity Check"]
+    patterns:
+      - pattern-inside: |
+          {..., "scripts": {..., $KEY: $CMD, ...}, ...}
+      - pattern: $CMD
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: ^"?(preinstall|install|postinstall|prepare)"?$
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: .*?(?:(curl|wget|fetch|Invoke-WebRequest|iwr)\b.*\|\s*(ba|z|da)?sh\b|(curl|wget)\b.*&&\s*(ba|z|da)?sh\b|\b(ba|z|da)?sh\s+-c\s+.*(curl|wget)|node\s+-e|python[0-9.]*\s+-c|\beval\b|base64\s+(-d|--decode))
+
+  - id: guard-npm-install-script
+    languages: [json]
+    severity: WARNING
+    message: >-
+      The package runs an install script (preinstall/install/postinstall). It runs on
+      `npm install` with the user's permissions, before anything else; read what it does.
+    paths:
+      include: ["package.json", "**/package.json"]
+    metadata:
+      shipwise-id: guard/cap-install-script
+      shipwise-severity: medium
+      category: security
+      cwe: ["CWE-829: Inclusion of Functionality from Untrusted Control Sphere"]
+    patterns:
+      - pattern-inside: |
+          {..., "scripts": {..., $KEY: $CMD, ...}, ...}
+      - pattern: $CMD
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: ^"?(preinstall|install|postinstall)"?$
+      # Reported by guard-npm-install-script-download at a higher severity instead.
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: ^(?!.*((curl|wget|fetch|Invoke-WebRequest|iwr)\b.*\|\s*(ba|z|da)?sh\b|(curl|wget)\b.*&&\s*(ba|z|da)?sh\b|\b(ba|z|da)?sh\s+-c\s+.*(curl|wget)|node\s+-e|python[0-9.]*\s+-c|\beval\b|base64\s+(-d|--decode)))

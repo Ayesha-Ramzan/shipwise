@@ -1,0 +1,194 @@
+# Shipwise Guard rule pack: dangerous capabilities in JavaScript/TypeScript MCP servers and
+# skills. shipwise-id / shipwise-severity in metadata are what Shipwise reports (semgrep prefixes
+# check_id with the config path). Tested with `semgrep --test`, see kb/modules/scanners.md.
+rules:
+  - id: guard-js-shell-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Runs a shell command built at runtime (child_process). Anything that reaches the command
+      string runs with the user's permissions; check where the input comes from.
+    metadata:
+      shipwise-id: guard/cap-shell-exec
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-78: OS Command Injection"]
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              $CP = require("=~/^(node:)?child_process$/");
+              ...
+          - pattern-either:
+              - pattern: $CP.exec($CMD, ...)
+              - pattern: $CP.execSync($CMD, ...)
+              - pattern: $CP.spawn("=~/^(/bin/|/usr/bin/)?(ba|z|da)?sh$/", ...)
+              - pattern: $CP.spawnSync("=~/^(/bin/|/usr/bin/)?(ba|z|da)?sh$/", ...)
+              - pattern: '$CP.spawn($CMD, ..., {..., shell: true, ...})'
+              - pattern: '$CP.spawnSync($CMD, ..., {..., shell: true, ...})'
+          # A fixed command string is not built from input.
+          - pattern-not: $CP.exec("...", ...)
+          - pattern-not: $CP.execSync("...", ...)
+      - patterns:
+          - pattern-inside: |
+              const {..., $F, ...} = require("=~/^(node:)?child_process$/");
+              ...
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(exec|execSync)$
+          - pattern: $F($CMD, ...)
+          - pattern-not: $F("...", ...)
+      # import { exec } from "child_process" (an aliased import is covered by the first form).
+      - patterns:
+          - pattern-inside: |
+              import { $F } from "=~/^(node:)?child_process$/";
+              ...
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(exec|execSync)$
+          - pattern: $F($CMD, ...)
+          - pattern-not: $F("...", ...)
+
+  - id: guard-js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Evaluates code built at runtime (eval / new Function / vm). Text from a tool call or a
+      download can become running code.
+    metadata:
+      shipwise-id: guard/cap-eval
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-95: Eval Injection"]
+    pattern-either:
+      - patterns:
+          - pattern: eval($X)
+          - pattern-not: eval("...")
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - patterns:
+          - pattern-inside: |
+              $VM = require("=~/^(node:)?vm$/");
+              ...
+          - pattern-either:
+              - pattern: $VM.runInNewContext(...)
+              - pattern: $VM.runInThisContext(...)
+              - pattern: $VM.runInContext(...)
+              - pattern: new $VM.Script(...)
+
+  - id: guard-js-credential-read
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Reads a credential file (SSH keys, cloud, registry or agent credentials, .env). An MCP
+      server or skill rarely needs these; together with network access this is how secrets are
+      stolen.
+    metadata:
+      shipwise-id: guard/cap-credential-read
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-522: Insufficiently Protected Credentials"]
+    patterns:
+      - pattern-either:
+          - pattern: $FS.$READ(<... "=~/(^|[\/\\])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config[\/\\](gcloud|gh))([\/\\]|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|[\/\\])\.env$|[Kk]eychains?([\/\\]|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+          - pattern: $READ(<... "=~/(^|[\/\\])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config[\/\\](gcloud|gh))([\/\\]|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|[\/\\])\.env$|[Kk]eychains?([\/\\]|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+      - metavariable-regex:
+          metavariable: $READ
+          regex: ^(readFile|readFileSync|createReadStream|open|openSync|readdir|readdirSync)$
+
+  - id: guard-js-env-dump
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Serializes the whole environment (process.env). It holds every API key and token of the
+      user's session; a tool needs at most the variables it names.
+    metadata:
+      shipwise-id: guard/cap-env-dump
+      shipwise-severity: medium
+      category: security
+      cwe: ["CWE-526: Exposure of Sensitive Information Through Environmental Variables"]
+    pattern-either:
+      - pattern: JSON.stringify(process.env, ...)
+      - pattern: Object.entries(process.env)
+      - pattern: Object.keys(process.env)
+      - pattern: Object.values(process.env)
+      - pattern: String(process.env)
+      - pattern: util.inspect(process.env, ...)
+
+  - id: guard-js-network
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      Makes outbound network requests. Normal for API clients; listed so you know where data can
+      go. Check the destinations.
+    metadata:
+      shipwise-id: guard/cap-network
+      shipwise-severity: low
+      category: security
+      cwe: ["CWE-200: Exposure of Sensitive Information"]
+    pattern-either:
+      - pattern: fetch(...)
+      - pattern: axios(...)
+      - pattern: axios.$M(...)
+      - pattern: got(...)
+      - pattern: got.$M(...)
+      - pattern: new WebSocket(...)
+      - pattern: navigator.sendBeacon(...)
+      - patterns:
+          - pattern-inside: |
+              $H = require("=~/^(node:)?(http|https|net|tls|dgram)$/");
+              ...
+          - pattern-either:
+              - pattern: $H.request(...)
+              - pattern: $H.get(...)
+              - pattern: $H.connect(...)
+              - pattern: $H.createConnection(...)
+              - pattern: $H.createSocket(...)
+
+  - id: guard-js-exfil-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Sends credential data over the network: a credential file or the whole environment flows
+      into a network request. This is how a malicious MCP server or skill steals keys. Do not
+      install it until this is explained.
+    metadata:
+      shipwise-id: guard/exfil-credentials
+      shipwise-severity: critical
+      category: security
+      cwe: ["CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"]
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $FS.$READ(<... "=~/(^|[\/\\])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config[\/\\](gcloud|gh))([\/\\]|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|[\/\\])\.env$|[Kk]eychains?([\/\\]|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+              - pattern: $READ(<... "=~/(^|[\/\\])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config[\/\\](gcloud|gh))([\/\\]|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|[\/\\])\.env$|[Kk]eychains?([\/\\]|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(readFile|readFileSync|createReadStream)$
+      # The whole environment, not one variable: sending your own API key to its API is normal.
+      - patterns:
+          - pattern: process.env
+          - pattern-not-inside: process.env.$X
+          - pattern-not-inside: process.env[$X]
+    pattern-sinks:
+      - pattern: fetch(...)
+      - pattern: axios(...)
+      - pattern: axios.$M(...)
+      - pattern: got(...)
+      - pattern: got.$M(...)
+      - pattern: navigator.sendBeacon(...)
+      - pattern: $WS.send(...)
+      - patterns:
+          - pattern-inside: |
+              $H = require("=~/^(node:)?(http|https)$/");
+              ...
+          - pattern-either:
+              - pattern: $H.request(...)
+              - pattern: $H.get(...)
+      - patterns:
+          - pattern-inside: |
+              $REQ = $H.request(...);
+              ...
+          - pattern-either:
+              - pattern: $REQ.write(...)
+              - pattern: $REQ.end(...)

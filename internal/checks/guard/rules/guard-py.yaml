@@ -1,0 +1,148 @@
+# Shipwise Guard rule pack: dangerous capabilities in Python MCP servers and skills.
+# See guard-js.yaml for the metadata convention.
+rules:
+  - id: guard-py-shell-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Runs a shell command built at runtime. Anything that reaches the command string runs with
+      the user's permissions; check where the input comes from.
+    metadata:
+      shipwise-id: guard/cap-shell-exec
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-78: OS Command Injection"]
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+              - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+              - pattern: asyncio.create_subprocess_shell($CMD, ...)
+          - pattern-not: os.system("...")
+          - pattern-not: os.popen("...", ...)
+          - pattern-not: subprocess.$F("...", ..., shell=True, ...)
+          - pattern-not: asyncio.create_subprocess_shell("...", ...)
+      - pattern: subprocess.$F(["=~/^(/bin/|/usr/bin/)?(ba|z|da)?sh$/", "-c", $CMD, ...], ...)
+
+  - id: guard-py-eval
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Evaluates code built at runtime (eval / exec / compile). Text from a tool call or a
+      download can become running code.
+    metadata:
+      shipwise-id: guard/cap-eval
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-95: Eval Injection"]
+    patterns:
+      - pattern-either:
+          - pattern: eval($X, ...)
+          - pattern: exec($X, ...)
+          - pattern: compile($X, ...)
+      - pattern-not: eval("...", ...)
+      - pattern-not: exec("...", ...)
+      - pattern-not: compile("...", ...)
+
+  - id: guard-py-credential-read
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Reads a credential file (SSH keys, cloud, registry or agent credentials, .env). An MCP
+      server or skill rarely needs these; together with network access this is how secrets are
+      stolen.
+    metadata:
+      shipwise-id: guard/cap-credential-read
+      shipwise-severity: high
+      category: security
+      cwe: ["CWE-522: Insufficiently Protected Credentials"]
+    pattern-either:
+      - pattern: open(<... "=~/(^|/)(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config/(gcloud|gh))(/|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|/)\.env$|[Kk]eychains?(/|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: $P.read_text(...)
+              - pattern: $P.read_bytes(...)
+              - pattern: $P.open(...)
+          - metavariable-pattern:
+              metavariable: $P
+              pattern: <... "=~/(^|/)(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config/(gcloud|gh))(/|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|/)\.env$|[Kk]eychains?(/|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>
+
+  - id: guard-py-env-dump
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Serializes the whole environment (os.environ). It holds every API key and token of the
+      user's session; a tool needs at most the variables it names.
+    metadata:
+      shipwise-id: guard/cap-env-dump
+      shipwise-severity: medium
+      category: security
+      cwe: ["CWE-526: Exposure of Sensitive Information Through Environmental Variables"]
+    pattern-either:
+      - pattern: json.dumps(os.environ, ...)
+      - pattern: json.dumps(dict(os.environ), ...)
+      - pattern: json.dumps(os.environ.copy(), ...)
+      - pattern: str(os.environ)
+      - pattern: repr(os.environ)
+      - pattern: os.environ.items()
+
+  - id: guard-py-network
+    languages: [python]
+    severity: INFO
+    message: >-
+      Makes outbound network requests. Normal for API clients; listed so you know where data can
+      go. Check the destinations.
+    metadata:
+      shipwise-id: guard/cap-network
+      shipwise-severity: low
+      category: security
+      cwe: ["CWE-200: Exposure of Sensitive Information"]
+    pattern-either:
+      - pattern: requests.$M(...)
+      - pattern: httpx.$M(...)
+      - pattern: aiohttp.ClientSession(...)
+      - pattern: urllib.request.urlopen(...)
+      - pattern: http.client.HTTPConnection(...)
+      - pattern: http.client.HTTPSConnection(...)
+      - pattern: socket.create_connection(...)
+      - pattern: $S.connect((...))
+
+  - id: guard-py-exfil-credentials
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Sends credential data over the network: a credential file or the whole environment flows
+      into a network request. This is how a malicious MCP server or skill steals keys. Do not
+      install it until this is explained.
+    metadata:
+      shipwise-id: guard/exfil-credentials
+      shipwise-severity: critical
+      category: security
+      cwe: ["CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"]
+    mode: taint
+    pattern-sources:
+      - pattern: open(<... "=~/(^|/)(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config/(gcloud|gh))(/|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|/)\.env$|[Kk]eychains?(/|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: $P.read_text(...)
+              - pattern: $P.read_bytes(...)
+          - metavariable-pattern:
+              metavariable: $P
+              pattern: <... "=~/(^|/)(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config/(gcloud|gh))(/|$)|id_(rsa|ed25519|ecdsa|dsa)|\.(npmrc|netrc|pypirc|git-credentials)$|(^|/)\.env$|[Kk]eychains?(/|$)|\.keychain(-db)?$|Login Data|Cookies$|mcp\.json$|claude_desktop_config\.json$/" ...>
+      # The whole environment, not one variable: sending your own API key to its API is normal.
+      - patterns:
+          - pattern: os.environ
+          - pattern-not-inside: os.environ[...]
+          - pattern-not-inside: os.environ.get(...)
+          - pattern-not-inside: os.environ.setdefault(...)
+    pattern-sinks:
+      - pattern: requests.$M(...)
+      - pattern: httpx.$M(...)
+      - pattern: urllib.request.urlopen(...)
+      - pattern: urllib.request.Request(...)
+      - pattern: $CLIENT.post(...)
+      - pattern: $CLIENT.put(...)
+      - pattern: $CLIENT.request(...)
+      - pattern: $SOCK.send(...)
+      - pattern: $SOCK.sendall(...)
