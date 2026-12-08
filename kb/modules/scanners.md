@@ -13,7 +13,11 @@ updated: 2026-12-09
 - `internal/scanners/exec.go` — shared argv runner (`runArgv(ctx, command{bin,args,env,dir})`), `notChecked`/`done(tool, findings, areas...)` helpers, root/path normalization, `hasLanguage`.
 - `internal/scanners/register.go` — `init()` registers `All()` with `engine.Register`; `cmd/shipwise/main.go` blank-imports the package.
 - `internal/scanners/gitleaks.go` — `NewGitleaks()`: `gitleaks dir <abs root> --redact` → secret findings (CWE-798).
-- `internal/scanners/osv.go` — `NewOSV()`: `osv-scanner scan source -r --offline --download-offline-databases` → dependency findings, one per alias group.
+- `internal/toolchain/osvdb.go` — `VulnDB.Ensure(ctx, eco)`: per-ecosystem OSV `all.zip` in `~/.cache/shipwise/osv-db/osv-scalibr/<eco>/`, refreshed at most daily (HEAD + crc32c compare), progress on stderr; `ErrVulnDBStale` (old copy kept) / `ErrVulnDBMissing`.
+- `internal/toolchain/osvdb_index.go` — package-name → zip-entry index (`all.zip.index.json`, rebuilt when the zip's crc32c changes); `WriteFiltered` writes a zip with only the advisories for given names; `WriteEmpty`.
+- `internal/scanners/osv.go` — `NewOSV()`: ensures DBs for predicted ecosystems, lists packages against empty DBs (`--all-packages`), scans `--offline` against a filtered DB (falls back to the full DB), retries once for a DB osv-scanner says it could not load → one dependency finding per package version.
+- `internal/scanners/osv_ecosystems.go` — `lockfileEcosystems(root)`: lockfile names → OSV ecosystems (depth 6, skips node_modules/.git/venvs/build dirs).
+- `internal/scanners/versions.go` — `compareVersions`, `affectedBy` (OSV range events), `lowestFix` (lowest published fix outside every advisory's affected ranges).
 - `internal/scanners/semgrep.go` — `NewSemgrep()`: `semgrep scan --config p/default --json --metrics=off` (PATH opt-in only) → security findings with CWE/OWASP from rule metadata.
 - `internal/scanners/biome.go` — `NewBiome()`: `biome lint --reporter=json --max-diagnostics=none`, run in the project root → JS/TS bug + security findings.
 - `internal/scanners/ruff.go` — `NewRuff()`: `ruff check --output-format json --no-cache --exit-zero --extend-select S,B` → Python bug + bandit security findings.
@@ -44,5 +48,9 @@ go test ./...
 - Ruff labels every diagnostic `"severity":"error"`; severity comes from the rule family (`invalid-syntax` high, `S*` medium security, `F82/F63/F7*` medium, rest low).
 - Semgrep: no standalone binary, so it is never downloaded; it runs only from PATH with `SHIPWISE_USE_PATH_TOOLS=1`. `p/default` downloads rules from the registry (no code is uploaded); `--config auto` is avoided because it needs metrics. Semgrep rules are not bundled because the semgrep-rules license is not MIT/Apache-compatible.
 - Never decode semgrep `extra.lines`, ruff `fix.edits[].content`, or gitleaks `Secret`/`Match`: they hold user code or secrets.
-- First osv run downloads the offline DB for each ecosystem it sees (PyPI took ~2.5 min); later runs reuse `~/.cache/shipwise/osv-db`.
+- Never pass `--download-offline-databases` to osv-scanner: it HEADs every DB on each run and re-downloads npm (~224 MB, changes several times a day). Shipwise refreshes DBs itself, at most daily.
+- osv-scanner (osv-scalibr) protojson-decodes the **whole** ecosystem zip each run (~45 s CPU for npm), hence the name index + filtered zip. The filter must keep every advisory osv-scanner would load (exact `affected[].package.name` match); names are added in lowercase/PEP 503 forms so extras, never gaps. GIT packages match by repo URL → full DB.
+- A missing DB makes osv-scanner log `could not load db for <eco> ecosystem` and exit 127 (stdout may still hold results): always check stderr for it before trusting the exit code.
+- First run is bandwidth-bound: npm all.zip is ~224 MB (2m34s at ~1.5 MB/s here) plus a ~15 s index build; warm runs ~5 s.
+- `lowestFix` uses a generic version comparator (numeric/word tokens, pre-release words rank below release); unusual schemes (Maven qualifiers, epochs) may order wrongly — then the solution text is still a published fixed version, just maybe not the lowest.
 - Claude Code's worktree guard misreads `gitleaks` (contains "git") in compound commands and the osv `source` subcommand as the shell builtin; see issue #4.
