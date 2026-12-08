@@ -43,3 +43,4 @@ go test -race ./...
 - A cancelled scan returns an error and is not cached; checklist/explain reuse only completed scans (cache lives for the session, so a scan after fixes refreshes it).
 - Checklist `coverage` is deliberately narrow (gitleaks→A07, osv-scanner→A06, semgrep→A03): listing a tool there claims its silence means something. Tags from other editions (`A03:2017`) are ignored.
 - Finding file paths come from scanners; `excerpt` still re-resolves them and refuses anything outside the project (symlinks, `../`).
+- `explain_finding` looks ids up in the deduped report: an id from raw tool output that lost dedupe to a duplicate is "not found"; ids returned by `scan`/`security_checklist` always work.

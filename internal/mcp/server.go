@@ -73,9 +73,10 @@ func New(cfg Config) *sdk.Server {
 	})
 
 	sdk.AddTool(srv, &sdk.Tool{
-		Name:        "detect_stack",
-		Title:       "Detect project stack",
-		Description: "Detect the languages and frameworks of a project directory. Returns {root, languages[], frameworks[]}. Read-only.",
+		Name:  "detect_stack",
+		Title: "Detect project stack",
+		Description: "Detect the languages and frameworks of a project directory. Returns {root, languages[], frameworks[]}. " +
+			"It runs no checks: use scan for findings, where not_checked is not a pass. Read-only.",
 		Annotations: readOnly("Detect project stack"),
 	}, s.detectStack)
 
@@ -103,7 +104,8 @@ func New(cfg Config) *sdk.Server {
 		Name:  "explain_finding",
 		Title: "Explain a finding",
 		Description: "Explain one finding by id: problem, risk, solution, location and the code around it (5 lines either side). " +
-			"Uses the last scan of this project in this session, or runs one. Read-only: it does not change any file.",
+			"Uses the last scan of this project in this session, or runs one. Findings come only from checks that ran; checks listed as not_checked by scan are not a pass. " +
+			"Read-only: it does not change any file.",
 		Annotations: readOnly("Explain a finding"),
 	}, s.explain)
 	return srv

@@ -150,7 +150,8 @@ func TestToolsList(t *testing.T) {
 		if strings.Contains(strings.ToLower(tool.Description), "100%") {
 			t.Errorf("%s description claims 100%%", tool.Name)
 		}
-		if (tool.Name == "scan" || tool.Name == "security_checklist") && !strings.Contains(tool.Description, "not_checked is NOT a pass") {
+		if !strings.Contains(strings.ToLower(tool.Description), "not_checked is not a pass") &&
+			!strings.Contains(tool.Description, "not_checked by scan are not a pass") {
 			t.Errorf("%s description must say not_checked is not a pass", tool.Name)
 		}
 	}
