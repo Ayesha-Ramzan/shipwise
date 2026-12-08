@@ -8,15 +8,30 @@ updated: 2026-12-09
 
 ## Code map
 <!-- one line per main file: path — what it does. Keep current in every PR. -->
-(empty: nothing built yet)
+- `testdata/fixtures/node-express/` — deliberately vulnerable Express app: lodash 4.17.15 (lockfile), SQL injection, fake AWS key ID. README = expected findings.
+- `testdata/fixtures/python-flask/` — deliberately vulnerable Flask app: flask 0.12.2, SQL injection, fake GitLab token. README = expected findings.
+- `testdata/fixtures/clean-go/` — must produce zero findings and no failed check.
+- `e2e/scan_test.go` — build tag `e2e`: builds the binary, scans a temp copy of each fixture with `--format json`, checks report invariants and the `fixtures` expectation table.
+- `scripts/self-scan.sh` — scans the tracked repo files minus `testdata/fixtures/` with the built binary.
+- `Makefile` — `build`, `test`, `e2e`, `lint`, `self-scan`, `clean`.
+- `.github/workflows/ci.yml` — job `test` (lint, unit tests, build) and job `e2e` (e2e + self-scan, cache of `~/.cache/shipwise/{tools,osv-db}`).
 
 ## Public interfaces
+- `SHIPWISE_E2E_REQUIRE_TOOLS=1` — e2e fails when an expected tool is unregistered or `not_checked` (default: logged as `GATED`).
+- Adding a fixture: new dir under `testdata/fixtures/` with a README listing its findings, plus one row in the `fixtures` table in `e2e/scan_test.go`.
 
 ## Verify
 ```bash
-gofmt -l . | (! grep .)
-go vet ./...
-go test ./...
+make lint      # gofmt, go vet (incl. -tags e2e)
+make test      # go test ./...
+make e2e       # needs network on first run (tool + OSV DB download, ~6 min cold, ~1 min warm)
+make self-scan
 ```
 
 ## Gotchas
+- Self-scan excludes `testdata/fixtures/` and nothing else; Shipwise has no exclude flag, so the script copies `git ls-files` output (working-tree content of tracked files) to a temp dir. Untracked files are not scanned.
+- osv-scanner 2.7.1 finds no package sources when the target lies under a hidden directory (e.g. a worktree in `.claude/`) and exits 128 → `not_checked`. e2e therefore scans a temp copy of each fixture.
+- Fixture expectations are a minimum set matched by tool/category/file plus rule ID or `name@version` in the title — never by advisory ID, which changes as the OSV database grows.
+- gitleaks allowlists AWS keys ending in `EXAMPLE`; the fixtures use made-up keys of other shapes. Keep fake secrets matching a specific gitleaks rule (checked with the pinned binary).
+- `clean-go` uses the repo's Go version in its `go` directive; osv-scanner checks that stdlib version, so a new stdlib advisory makes it fail — bump the directive.
+- The worktree guard misreads commands containing `gitleaks` or `osv-scanner scan source` (issue #4): rename scratch binaries or run them from a script file.
