@@ -87,6 +87,11 @@ type semgrepOutput struct {
 				OWASP      stringList `json:"owasp"`
 				Category   string     `json:"category"`
 				References stringList `json:"references"`
+				// Shipwise's own rule packs (internal/checks/guard/rules) name the rule id and
+				// severity to report: semgrep prefixes check_id with the config path, and its
+				// ERROR/WARNING/INFO labels cannot express critical.
+				ShipwiseID       string `json:"shipwise-id"`
+				ShipwiseSeverity string `json:"shipwise-severity"`
 			} `json:"metadata"`
 		} `json:"extra"`
 	} `json:"results"`
@@ -133,14 +138,27 @@ func parseSemgrep(data []byte, root string) ([]engine.Finding, error) {
 		if len(md.References) > 0 {
 			solution += " See " + md.References[0]
 		}
+		ruleID, severity := r.CheckID, semgrepSeverity(r.Extra.Severity)
+		if md.ShipwiseID != "" {
+			ruleID = md.ShipwiseID
+			if md.ShipwiseSeverity != "" {
+				severity = engine.ParseSeverity(md.ShipwiseSeverity)
+			}
+			// Our messages are short paragraphs: the first sentence is the title, the whole
+			// message is the risk.
+			if first, _, ok := strings.Cut(title, ". "); ok {
+				title = first
+			}
+			solution = "Read the flagged code and confirm why the tool needs this; if it is not explained, do not install or enable it."
+		}
 		findings = append(findings, engine.Finding{
-			ID:       fmt.Sprintf("semgrep|%s|%s:%d:%d", r.CheckID, file, r.Start.Line, r.Start.Col),
+			ID:       fmt.Sprintf("semgrep|%s|%s:%d:%d", ruleID, file, r.Start.Line, r.Start.Col),
 			Tool:     "semgrep",
-			RuleID:   r.CheckID,
+			RuleID:   ruleID,
 			Title:    title,
 			Risk:     strings.TrimSpace(r.Extra.Message),
 			Solution: solution,
-			Severity: semgrepSeverity(r.Extra.Severity),
+			Severity: severity,
 			Category: cat,
 			Location: engine.Location{File: file, Line: r.Start.Line, Column: r.Start.Col},
 			CWE:      prefixes(md.CWE, ':'),
