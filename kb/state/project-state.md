@@ -12,6 +12,7 @@ updated: 2026-12-09
 
 ## In flight
 - scanners #12 fast OSV + grouped deps · agent #14 MCP server (Phase 2 started)
+- qa 17 Guard fixtures (G1). Guard = Phase 4, spec kb/plans/guard.md; G2–G7 assigned as deps land.
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
 1. core: stack detection + parallel runner + dedupe + score

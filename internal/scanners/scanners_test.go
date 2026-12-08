@@ -3,6 +3,7 @@ package scanners
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+	"github.com/Ayesha-Ramzan/shipwise/internal/toolchain"
 )
 
 // Compile-time proof both wrappers satisfy the engine contract.
@@ -100,27 +102,28 @@ func TestParseOSV(t *testing.T) {
 	for _, f := range got {
 		byRule[f.RuleID] = f
 	}
-	if len(got) != 4 || len(byRule) != 4 {
-		t.Fatalf("got %d findings %v, want 4 (aliases grouped, ungrouped kept)", len(got), byRule)
-	}
-	if _, dup := byRule["PYSEC-2018-66"]; dup {
-		t.Fatal("alias of a grouped advisory reported twice")
+	// One finding per vulnerable package version, not per advisory.
+	if len(got) != 2 || len(byRule) != 2 {
+		t.Fatalf("got %d findings %v, want 2 (flask, jinja2)", len(got), byRule)
 	}
 
 	cases := []struct {
 		rule     string
+		title    string
 		severity engine.Severity
+		risk     []string
 		solution string
 		cwe      []string
 	}{
-		// CVSS 7.5 from the group → high.
-		{"GHSA-562c-5r94-xh97", engine.SeverityHigh, "to a fixed version (0.12.3)", []string{"CWE-20"}},
-		// No score → falls back to the advisory label MODERATE → medium.
-		{"GHSA-5wv5-4vpf-pj6m", engine.SeverityMedium, "to a fixed version (1.0)", []string{"CWE-400"}},
-		// CVSS 9.8 → critical; both ranges' fixed versions listed.
-		{"GHSA-462w-v97r-4m45", engine.SeverityCritical, "to a fixed version (2.10.1, 2.11.0)", []string{"CWE-138", "CWE-693"}},
-		// Ungrouped, no score, no label → medium (never info); no fix published.
-		{"OSV-TEST-NOFIX-1", engine.SeverityMedium, "No fixed version of jinja2", nil},
+		// Group CVSS 7.5 → high beats the MODERATE label of the second advisory.
+		{"flask@0.12.2", "flask@0.12.2: 2 known vulnerabilities", engine.SeverityHigh,
+			[]string{"GHSA-562c-5r94-xh97 / PYSEC-2018-66 (high)", "GHSA-5wv5-4vpf-pj6m (medium)"},
+			"to 1.0 (the lowest version that fixes all of them)", []string{"CWE-20", "CWE-400"}},
+		// CVSS 9.8 → critical. The GIT range's commit hash is never an upgrade target, and the
+		// ungrouped, no-fix advisory is named instead of dropped.
+		{"jinja2@2.10", "jinja2@2.10: 2 known vulnerabilities", engine.SeverityCritical,
+			[]string{"GHSA-462w-v97r-4m45 (critical)", "OSV-TEST-NOFIX-1 (medium)"},
+			"to 2.10.1 to fix 1 of 2; no fixed version is published for OSV-TEST-NOFIX-1", []string{"CWE-138", "CWE-693"}},
 	}
 	for _, tc := range cases {
 		f, ok := byRule[tc.rule]
@@ -128,10 +131,15 @@ func TestParseOSV(t *testing.T) {
 			t.Errorf("%s missing", tc.rule)
 			continue
 		}
-		if f.Severity != tc.severity {
-			t.Errorf("%s severity = %v, want %v", tc.rule, f.Severity, tc.severity)
+		if f.Title != tc.title || f.Severity != tc.severity {
+			t.Errorf("%s: title %q severity %v", tc.rule, f.Title, f.Severity)
 		}
-		if !strings.Contains(f.Solution, tc.solution) {
+		for _, r := range tc.risk {
+			if !strings.Contains(f.Risk, r) {
+				t.Errorf("%s risk = %q, want it to contain %q", tc.rule, f.Risk, r)
+			}
+		}
+		if !strings.Contains(f.Solution, tc.solution) || strings.Contains(f.Solution, "a2a6c930") {
 			t.Errorf("%s solution = %q, want it to contain %q", tc.rule, f.Solution, tc.solution)
 		}
 		if !reflect.DeepEqual(f.CWE, tc.cwe) {
@@ -141,8 +149,34 @@ func TestParseOSV(t *testing.T) {
 			t.Errorf("%s: %+v", tc.rule, f)
 		}
 	}
-	if f := byRule["GHSA-562c-5r94-xh97"]; !strings.Contains(f.Title, "flask@0.12.2") || !strings.Contains(f.Risk, "PYSEC-2018-66") {
-		t.Errorf("title/risk do not name the package and all grouped ids: %+v", f)
+}
+
+func TestParseOSVLodashOneFindingLowestFix(t *testing.T) {
+	// Real advisory records for lodash@4.17.15 (from the OSV npm database). They also list sibling
+	// packages (lodash-es, lodash.template, lodash-rails) with other fixes, which must not count.
+	got, err := parseOSV(readFixture(t, "osv-lodash.json"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d findings, want exactly 1 for lodash", len(got))
+	}
+	f := got[0]
+	if f.Title != "lodash@4.17.15: 5 known vulnerabilities" || f.Severity != engine.SeverityHigh || f.Location.File != "package-lock.json" {
+		t.Fatalf("finding = %+v", f)
+	}
+	for _, id := range []string{"GHSA-29mw-wpgm-hmr9", "GHSA-35jh-r3h4-6jhm", "GHSA-p6mc-m468-83gw", "GHSA-r5fr-rjxr-66jc", "GHSA-xxjr-mmjv-4gpg"} {
+		if !strings.Contains(f.Risk, id) {
+			t.Errorf("risk does not list %s: %q", id, f.Risk)
+		}
+	}
+	// Highest severity first in the list.
+	if !strings.Contains(f.Risk, "lodash 4.17.15, exploitable through any code path that uses the package: GHSA-r5fr-rjxr-66jc (high)") {
+		t.Errorf("advisories not ordered by severity: %q", f.Risk)
+	}
+	want := "Upgrade lodash from 4.17.15 to 4.18.0 (the lowest version that fixes all of them)"
+	if !strings.HasPrefix(f.Solution, want) {
+		t.Errorf("solution = %q, want prefix %q", f.Solution, want)
 	}
 }
 
@@ -282,7 +316,7 @@ func TestOSVScan(t *testing.T) {
 		wantReason string
 		wantN      int
 	}{
-		{"vulns found (exit 1)", okEnsure, fakeRun{stdout: report, code: 1}, engine.StatusFail, "", 4},
+		{"vulns found (exit 1)", okEnsure, fakeRun{stdout: report, code: 1}, engine.StatusFail, "", 2},
 		{"clean (exit 0)", okEnsure, fakeRun{stdout: []byte(`{"results":[]}`)}, engine.StatusPass, "", 0},
 		{"no lockfile (exit 128) is not a pass", okEnsure, fakeRun{code: 128}, engine.StatusNotChecked, "no supported dependency lockfile", 0},
 		{"general error (exit 127)", okEnsure, fakeRun{code: 127, stderr: []byte("offline db missing")}, engine.StatusNotChecked, "code 127: offline db missing", 0},
@@ -294,7 +328,7 @@ func TestOSVScan(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := tc.run
-			o := &OSV{ensure: tc.ensure, run: r.run, dbDir: "/cache/osv-db"}
+			o := &OSV{ensure: tc.ensure, run: r.run, db: &fakeDB{}, dbDir: "/cache/osv-db"}
 			res := o.Scan(context.Background(), engine.Project{Root: dir})
 			if res.Status != tc.wantStatus || len(res.Findings) != tc.wantN || res.Tool != "osv-scanner" {
 				t.Fatalf("result = %+v", res)
@@ -306,17 +340,147 @@ func TestOSVScan(t *testing.T) {
 	}
 }
 
+// fakeDB records which ecosystem databases were requested and fails as configured.
+type fakeDB struct {
+	asked []string
+	err   map[string]error
+}
+
+func (f *fakeDB) Ensure(_ context.Context, eco string) error {
+	f.asked = append(f.asked, eco)
+	return f.err[eco]
+}
+
+// seqRun returns a different canned result on each call (osv-scanner's first and retry runs).
+type seqRun struct {
+	results []fakeRun
+	calls   int
+}
+
+func (s *seqRun) run(ctx context.Context, c command) ([]byte, []byte, int, error) {
+	r := &s.results[s.calls]
+	s.calls++
+	return r.run(ctx, c)
+}
+
+func TestOSVDatabases(t *testing.T) {
+	report := readFixture(t, "osv-lodash.json")
+	missingPyPI := []byte(`level=ERROR msg="could not load db for PyPI ecosystem: no offline version of the OSV database is available"`)
+	cases := []struct {
+		name       string
+		files      []string
+		db         *fakeDB
+		runs       []fakeRun
+		wantAsked  []string
+		wantRuns   int
+		wantStatus engine.CheckStatus
+		wantReason string
+		wantWarn   string
+	}{
+		{"predicted ecosystem fetched before the scan",
+			[]string{"package-lock.json"}, &fakeDB{},
+			[]fakeRun{{stdout: report, code: 1}},
+			[]string{"npm"}, 1, engine.StatusFail, "", ""},
+		{"no database and no way to get it is not_checked, osv never runs",
+			[]string{"package-lock.json"}, &fakeDB{err: map[string]error{"npm": toolchain.ErrVulnDBMissing}},
+			nil,
+			[]string{"npm"}, 0, engine.StatusNotChecked, "vulnerability database not available", ""},
+		{"stale database still scans, with a warning",
+			[]string{"package-lock.json"}, &fakeDB{err: map[string]error{"npm": fmt.Errorf("%w (npm): offline", toolchain.ErrVulnDBStale)}},
+			[]fakeRun{{stdout: report, code: 1}},
+			[]string{"npm"}, 1, engine.StatusFail, "", "using the existing copy"},
+		{"unpredicted ecosystem: fetch what osv-scanner names and retry once",
+			[]string{"package-lock.json"}, &fakeDB{},
+			[]fakeRun{{stdout: []byte(`{"results":[]}`), stderr: missingPyPI}, {stdout: report, code: 1}},
+			[]string{"npm", "PyPI"}, 2, engine.StatusFail, "", ""},
+		{"still missing after the retry is not_checked, never a pass",
+			nil, &fakeDB{},
+			[]fakeRun{{stdout: []byte(`{"results":[]}`), stderr: missingPyPI}, {stdout: []byte(`{"results":[]}`), stderr: missingPyPI}},
+			[]string{"PyPI"}, 2, engine.StatusNotChecked, "no vulnerability database could be loaded for PyPI", ""},
+		{"retry fetch fails",
+			nil, &fakeDB{err: map[string]error{"PyPI": toolchain.ErrVulnDBMissing}},
+			[]fakeRun{{stdout: []byte(`{"results":[]}`), stderr: missingPyPI}},
+			[]string{"PyPI"}, 1, engine.StatusNotChecked, "vulnerability database not available", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, f := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runs := &seqRun{results: append(tc.runs, fakeRun{})}
+			var warn strings.Builder
+			o := &OSV{ensure: okEnsure, run: runs.run, db: tc.db, dbDir: "/cache/osv-db", warn: &warn}
+			res := o.Scan(context.Background(), engine.Project{Root: dir})
+			if res.Status != tc.wantStatus || !strings.Contains(res.Reason, tc.wantReason) {
+				t.Fatalf("result = %+v", res)
+			}
+			if !reflect.DeepEqual(tc.db.asked, tc.wantAsked) || runs.calls != tc.wantRuns {
+				t.Fatalf("databases asked %v, osv runs %d; want %v, %d", tc.db.asked, runs.calls, tc.wantAsked, tc.wantRuns)
+			}
+			if !strings.Contains(warn.String(), tc.wantWarn) {
+				t.Fatalf("warning %q, want %q", warn.String(), tc.wantWarn)
+			}
+		})
+	}
+}
+
+func TestOSVNoDatabaseLocation(t *testing.T) {
+	r := &fakeRun{stdout: []byte(`{"results":[]}`)}
+	res := (&OSV{ensure: okEnsure, run: r.run}).Scan(context.Background(), engine.Project{Root: t.TempDir()})
+	if res.Status != engine.StatusNotChecked || r.gotArgs != nil {
+		t.Fatalf("result = %+v (ran: %v)", res, r.gotArgs != nil)
+	}
+}
+
+func TestLockfileEcosystems(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{
+		"package-lock.json",
+		"api/requirements-dev.txt",
+		"svc/go.mod",
+		"package.json",                 // no lockfile: does not by itself pull the npm db
+		"node_modules/x/Cargo.lock",    // dependency installs are skipped
+		"a/b/c/d/e/f/g/Gemfile.lock",   // too deep
+		".git/modules/x/composer.lock", // VCS data skipped
+		"tools/Cargo.lock",             // found
+		"docs/requirements.txt.bak",    // not a requirements file
+	} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := lockfileEcosystems(dir)
+	want := []string{"Go", "PyPI", "crates.io", "npm"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("lockfileEcosystems = %v, want %v", got, want)
+	}
+	if got := lockfileEcosystems(t.TempDir()); len(got) != 0 {
+		t.Fatalf("empty dir predicted %v", got)
+	}
+}
+
 func TestOSVArgvIsOffline(t *testing.T) {
 	dir := t.TempDir()
 	r := &fakeRun{stdout: []byte(`{"results":[]}`)}
-	o := &OSV{ensure: okEnsure, run: r.run, dbDir: "/cache/osv-db"}
+	o := &OSV{ensure: okEnsure, run: r.run, db: &fakeDB{}, dbDir: "/cache/osv-db"}
 	o.Scan(context.Background(), engine.Project{Root: dir})
 	args := strings.Join(r.gotArgs, " ")
 	// Offline is a privacy guarantee: without it package names go to osv.dev.
-	for _, want := range []string{"scan source -r", "--format json", "--offline", "--download-offline-databases"} {
+	for _, want := range []string{"scan source -r", "--format json", "--offline"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("argv %q lacks %q", args, want)
 		}
+	}
+	// Shipwise refreshes the databases itself (at most daily); osv-scanner must not re-download.
+	if strings.Contains(args, "--download-offline-databases") {
+		t.Errorf("argv %q lets osv-scanner download databases", args)
 	}
 	if r.gotArgs[len(r.gotArgs)-1] != dir {
 		t.Errorf("root not last argv: %v", r.gotArgs)
