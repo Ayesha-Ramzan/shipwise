@@ -21,13 +21,20 @@ type Pin struct {
 	Tool    string
 	Version string
 	Binary  string           // file name of the executable (inside the archive and in the cache)
-	Assets  map[string]Asset // key: GOOS + "/" + GOARCH
+	Assets  map[string]Asset // key: GOOS + "/" + GOARCH; empty = no verifiable build exists
+	// InstallHint is shown when the tool has no verifiable build, so the user knows how to get it
+	// and that it only runs with SHIPWISE_USE_PATH_TOOLS=1.
+	InstallHint string
 }
 
 // Pins is the single table of every external binary Shipwise may run.
 // Checksums copied 2026-12-09 from the upstream release checksum files:
 //   - gitleaks_8.30.1_checksums.txt  (github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
 //   - osv-scanner_SHA256SUMS         (github.com/google/osv-scanner/releases/tag/v2.7.1)
+//   - ruff-*.tar.gz.sha256           (github.com/astral-sh/ruff/releases/tag/0.17.6)
+//   - biome: the GitHub release publishes no checksums, so the pinned assets are the official npm
+//     platform packages (@biomejs/cli-*@2.6.10, published with provenance). Each tarball was checked
+//     against the registry's sha512 `dist.integrity` and its sha256 recorded here.
 var Pins = map[string]Pin{
 	"gitleaks": {
 		Tool:    "gitleaks",
@@ -82,5 +89,67 @@ var Pins = map[string]Pin{
 				Kind:   KindRaw,
 			},
 		},
+	},
+	// Linux uses the static musl builds so the binary runs on any distribution (glibc or Alpine).
+	"ruff": {
+		Tool:    "ruff",
+		Version: "0.17.6",
+		Binary:  "ruff",
+		Assets: map[string]Asset{
+			"linux/amd64": {
+				URL:    "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-musl.tar.gz",
+				SHA256: "3c8d5a4264558df8b1587ce32409b658069b6a1ef5bfe4d279431eb1db62a183",
+				Kind:   KindTarGz,
+			},
+			"linux/arm64": {
+				URL:    "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-musl.tar.gz",
+				SHA256: "dc96feed20df78c9498106cd2483e710a4db8b00b13a75954b2a37bc9f61e65c",
+				Kind:   KindTarGz,
+			},
+			"darwin/amd64": {
+				URL:    "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-apple-darwin.tar.gz",
+				SHA256: "5e554db9c2663e1b84911446cab0a9fd4aa6d9a14dc751a4869d2f92209dcb70",
+				Kind:   KindTarGz,
+			},
+			"darwin/arm64": {
+				URL:    "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-apple-darwin.tar.gz",
+				SHA256: "72a886253072cd1bb6a5978a33a5a7add848ee315a8b0f1589f164a11c26328d",
+				Kind:   KindTarGz,
+			},
+		},
+	},
+	"biome": {
+		Tool:    "biome",
+		Version: "2.6.10",
+		Binary:  "biome",
+		Assets: map[string]Asset{
+			"linux/amd64": {
+				URL:    "https://registry.npmjs.org/@biomejs/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.10.tgz",
+				SHA256: "f8f649f5c7efcf0c398e2b7b86b8eceb49e5ac3eb3f32a0a7cb60441b7234ee9",
+				Kind:   KindTarGz,
+			},
+			"linux/arm64": {
+				URL:    "https://registry.npmjs.org/@biomejs/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.10.tgz",
+				SHA256: "21b5f8140ed04043e53c848fa40a6d3e27a12be7760e204527da5481f4a288cd",
+				Kind:   KindTarGz,
+			},
+			"darwin/amd64": {
+				URL:    "https://registry.npmjs.org/@biomejs/cli-darwin-x64/-/cli-darwin-x64-2.6.10.tgz",
+				SHA256: "1c03269714b834d26efdcae969bc419aa053bfc7dafcbf05eede80bca0b276e1",
+				Kind:   KindTarGz,
+			},
+			"darwin/arm64": {
+				URL:    "https://registry.npmjs.org/@biomejs/cli-darwin-arm64/-/cli-darwin-arm64-2.6.10.tgz",
+				SHA256: "898fbbcf874a574781619a997823daeea0939a19736a9824f9c44ce80ce8571d",
+				Kind:   KindTarGz,
+			},
+		},
+	},
+	// Semgrep ships as a Python package (no standalone release binary), so there is nothing to
+	// pin and verify. It runs only from PATH with the user's explicit opt-in.
+	"semgrep": {
+		Tool:        "semgrep",
+		Binary:      "semgrep",
+		InstallHint: "semgrep has no verifiable standalone binary, so Shipwise does not download it; install it yourself (e.g. `pipx install semgrep`) and set SHIPWISE_USE_PATH_TOOLS=1 to let Shipwise run it",
 	},
 }

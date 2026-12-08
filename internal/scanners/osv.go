@@ -66,7 +66,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if o.dbDir != "" {
 		env = append(env, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="+o.dbDir)
 	}
-	stdout, stderr, code, err := o.run(ctx, bin, args, env)
+	stdout, stderr, code, err := o.run(ctx, command{bin: bin, args: args, env: env})
 	if err != nil {
 		return notChecked(tool, "osv-scanner did not finish: %v", err)
 	}
@@ -85,7 +85,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if code == osvExitVulns && len(findings) == 0 {
 		return notChecked(tool, "osv-scanner reported vulnerabilities but none could be parsed")
 	}
-	return done(tool, findings)
+	return done(tool, findings, engine.CategoryDependency)
 }
 
 type osvOutput struct {
@@ -120,6 +120,7 @@ type osvVuln struct {
 			Ecosystem string `json:"ecosystem"`
 		} `json:"package"`
 		Ranges []struct {
+			Type   string              `json:"type"`
 			Events []map[string]string `json:"events"`
 		} `json:"ranges"`
 	} `json:"affected"`
@@ -205,6 +206,10 @@ func osvPackageFindings(pkg osvPackage, file string) []engine.Finding {
 					continue
 				}
 				for _, r := range a.Ranges {
+					// GIT ranges hold commit hashes, which are no use as an upgrade target.
+					if r.Type != "ECOSYSTEM" && r.Type != "SEMVER" {
+						continue
+					}
 					for _, e := range r.Events {
 						if f := e["fixed"]; f != "" {
 							fixed[f] = true

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/cli"
 	// Scanner modules register themselves with engine.Register in init(); blank-import them here.
+	_ "github.com/Ayesha-Ramzan/shipwise/internal/scanners"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".

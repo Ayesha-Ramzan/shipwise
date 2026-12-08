@@ -197,10 +197,12 @@ type fakeRun struct {
 	gotBin         string
 	gotArgs        []string
 	gotEnv         []string
+	gotDir         string
 }
 
-func (f *fakeRun) run(_ context.Context, bin string, args, env []string) ([]byte, []byte, int, error) {
-	f.gotBin, f.gotArgs, f.gotEnv = bin, args, env
+func (f *fakeRun) run(_ context.Context, c command) ([]byte, []byte, int, error) {
+	f.gotBin, f.gotArgs, f.gotEnv, f.gotDir = c.bin, c.args, c.env, c.dir
+	args := c.args
 	if f.report != nil {
 		for i, a := range args {
 			if a == "--report-path" && i+1 < len(args) {
@@ -366,7 +368,7 @@ func TestMissingRootIsNotChecked(t *testing.T) {
 
 func TestRunArgvNoShell(t *testing.T) {
 	// A shell metacharacter in an argument must arrive literally, proving no shell parses argv.
-	out, _, code, err := runArgv(context.Background(), "/bin/echo", []string{"a;b", "$(id)"}, nil)
+	out, _, code, err := runArgv(context.Background(), command{bin: "/bin/echo", args: []string{"a;b", "$(id)"}})
 	if err != nil || code != 0 || strings.TrimSpace(string(out)) != "a;b $(id)" {
 		t.Fatalf("out=%q code=%d err=%v", out, code, err)
 	}
@@ -374,11 +376,11 @@ func TestRunArgvNoShell(t *testing.T) {
 	if lerr != nil {
 		t.Skip("no false(1) on this system")
 	}
-	_, _, code, err = runArgv(context.Background(), falseBin, nil, nil)
+	_, _, code, err = runArgv(context.Background(), command{bin: falseBin})
 	if err != nil || code != 1 {
 		t.Fatalf("exit code not reported: code=%d err=%v", code, err)
 	}
-	if _, _, _, err = runArgv(context.Background(), "/nonexistent/tool", nil, nil); err == nil {
+	if _, _, _, err = runArgv(context.Background(), command{bin: "/nonexistent/tool"}); err == nil {
 		t.Fatal("missing binary not reported as error")
 	}
 }
