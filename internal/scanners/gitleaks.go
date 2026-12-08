@@ -52,7 +52,7 @@ func (g *Gitleaks) Scan(ctx context.Context, p engine.Project) engine.Result {
 		"--log-level", "error",
 		"--exit-code", "0",
 	}
-	_, stderr, code, err := g.run(ctx, bin, args, nil)
+	_, stderr, code, err := g.run(ctx, command{bin: bin, args: args})
 	if err != nil {
 		return notChecked(tool, "gitleaks did not finish: %v", err)
 	}
@@ -67,7 +67,7 @@ func (g *Gitleaks) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if err != nil {
 		return notChecked(tool, "%v", err)
 	}
-	return done(tool, findings)
+	return done(tool, findings, engine.CategorySecret)
 }
 
 // gitleaksLeak holds only the report fields Shipwise uses. Secret and Match are deliberately absent

@@ -66,7 +66,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if o.dbDir != "" {
 		env = append(env, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="+o.dbDir)
 	}
-	stdout, stderr, code, err := o.run(ctx, bin, args, env)
+	stdout, stderr, code, err := o.run(ctx, command{bin: bin, args: args, env: env})
 	if err != nil {
 		return notChecked(tool, "osv-scanner did not finish: %v", err)
 	}
@@ -85,7 +85,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if code == osvExitVulns && len(findings) == 0 {
 		return notChecked(tool, "osv-scanner reported vulnerabilities but none could be parsed")
 	}
-	return done(tool, findings)
+	return done(tool, findings, engine.CategoryDependency)
 }
 
 type osvOutput struct {

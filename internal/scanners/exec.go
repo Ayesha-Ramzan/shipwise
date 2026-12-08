@@ -20,16 +20,25 @@ import (
 // ensureFunc resolves a pinned tool to a verified executable (toolchain.Ensure in production).
 type ensureFunc func(ctx context.Context, tool string) (string, error)
 
-// runFunc runs bin with args. err is set only when the process could not run to an exit status
+// command is one tool invocation: an argv, extra environment, and the working directory.
+type command struct {
+	bin  string
+	args []string
+	env  []string // appended to the inherited environment
+	dir  string   // "" = inherit
+}
+
+// runFunc runs a command. err is set only when the process could not run to an exit status
 // (not found, killed, context cancelled); a non-zero exit is reported in exitCode.
-type runFunc func(ctx context.Context, bin string, args, env []string) (stdout, stderr []byte, exitCode int, err error)
+type runFunc func(ctx context.Context, c command) (stdout, stderr []byte, exitCode int, err error)
 
 // maxStderr bounds how much tool stderr is kept for the not-checked reason.
 const maxStderr = 400
 
-func runArgv(ctx context.Context, bin string, args, env []string) ([]byte, []byte, int, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), env...)
+func runArgv(ctx context.Context, c command) ([]byte, []byte, int, error) {
+	cmd := exec.CommandContext(ctx, c.bin, c.args...)
+	cmd.Env = append(os.Environ(), c.env...)
+	cmd.Dir = c.dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -58,7 +67,8 @@ func notChecked(tool, format string, a ...any) engine.Result {
 }
 
 // done turns parsed findings into a Result; zero findings from a run that completed is a pass.
-func done(tool string, findings []engine.Finding) engine.Result {
+// areas are the score areas the check covers, so a clean run still counts toward them.
+func done(tool string, findings []engine.Finding, areas ...engine.Category) engine.Result {
 	status := engine.StatusPass
 	if len(findings) > 0 {
 		status = engine.StatusFail
@@ -66,7 +76,16 @@ func done(tool string, findings []engine.Finding) engine.Result {
 	if findings == nil {
 		findings = []engine.Finding{}
 	}
-	return engine.Result{Tool: tool, Status: status, Findings: findings}
+	return engine.Result{Tool: tool, Status: status, Findings: findings, Categories: areas}
+}
+
+func hasLanguage(p engine.Project, lang string) bool {
+	for _, l := range p.Languages {
+		if l == lang {
+			return true
+		}
+	}
+	return false
 }
 
 // stderrTail keeps the end of a tool's stderr, where the error usually is, for the reason text.
