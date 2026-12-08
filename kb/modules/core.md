@@ -10,7 +10,14 @@ updated: 2026-12-09
 <!-- one line per main file: path — what it does. Keep current in every PR. -->
 - `cmd/shipwise/main.go` — entry; forwards to `cli.Main`; blank-imports scanner packages so their `init()` registers them.
 - `internal/cli/cli.go` — command dispatch, usage text, exit codes (0 ok, 1 high/critical finding, 2 usage).
-- `internal/cli/scan.go` — `shipwise scan [--timeout d] [path]`: detect → run → dedupe → score → plain summary (temporary; report module replaces printing).
+- `internal/cli/scan.go` — `shipwise scan [--format terminal|json] [--output f] [--timeout d] [path]`: detect → run → score → `report.Terminal`/`report.JSON`.
+- `internal/cli/fix.go` — `shipwise fix --patch f.diff [--finding ID] [--yes] [--allow-dirty] [--quick|--deep] [--timeout d] [--scan-timeout d] [--recover] [path]`: baseline scan → show diff → ask → `fixproof.Prove` → before/after report. Exit 0 kept, 1 declined/reverted, 2 usage/refused, 3 restore failed.
+- `internal/fixproof/patch.go` — `ParsePatch`, strict unified-diff applier (exact context, bounded offset, no fuzz).
+- `internal/fixproof/apply.go` — `Apply` → `*Undo` (`Restore`/`Commit`/`Files`), crash journal, `Recover`, `Pending`, git dirty check.
+- `internal/fixproof/verify.go` — `Verify`/`VerifyWith` → `Outcome` (builds, tests, re-scan, fixed/introduced/unverified, `Proven`).
+- `internal/fixproof/suites.go` — per-ecosystem build/test commands, related-test selection, pass/fail count parsers.
+- `internal/fixproof/proof.go` — `Prove`: apply → verify → keep or restore (shared by `shipwise fix` and MCP `verify_fix`).
+- `internal/fixproof/run.go`, `proc_unix.go`, `proc_other.go` — argv runner, own process group killed on timeout, output cap.
 - `internal/detect/detect.go` — `Detect(root)`: languages/frameworks from package.json, requirements.txt, pyproject.toml, go.mod, Dockerfile.
 - `internal/engine/finding.go` — the contract: `Finding`, `Severity`, `Category`, `Result`, `Project`, `Scanner`.
 - `internal/engine/registry.go` — `Register` / `Registered`.
@@ -27,6 +34,11 @@ updated: 2026-12-09
 - `engine.Score([]Result) Scorecard` — `Tally{Pass, Fail, NotChecked}`; `Percent()` = floor(100·pass/total), `ok=false` when total is 0 (print "not available", never 0 or 100). not_checked stays in the denominator. In a failed result, an area fails only where it has findings (or all its areas, if it failed with none).
 - `detect.Detect(root) engine.Project` — absolute `Root`; sorted, non-nil `Languages` (`javascript`, `typescript`, `python`, `go`) and `Frameworks` (`react`, `nextjs`, `express`, `prisma`, `flask`, `django`, `fastapi`, `docker`).
 - `cli.Scan(ctx, args, scanners, stdout, stderr) int` — testable without the global registry.
+- `engine.Finding.Remedy *engine.Remedy` (added for #21, additive) — `{Kind: RemedyUpgrade, Ecosystem, Package, From, To}`, set by a scanner only when the fix is deterministic. nil = no automatic fix. Never parse `Solution` prose instead.
+- `fixproof.Prove(ctx, project, patch, baseline, ProveOptions) (Proof, error)` — **the** entry point for agents (MCP `verify_fix`). The caller must have the user's approval first. `Proof{Changed, Outcome, Kept}`. An error with empty `Changed` = refused before writing (`ErrPatch`, `ErrDirty`, `ErrPending`). An error with `Changed` set = the restore failed, so the journal is kept → `Recover`.
+- `fixproof.Apply(ctx, root, patch, ApplyOptions{AllowDirty, JournalDir}) (*Undo, error)` and `Undo.Restore()` / `Commit()` — for callers that verify in their own way.
+- `fixproof.VerifyWith(ctx, p, changed, baseline, Options{Scanners, Mode, Timeout, ScanTimeout, Targets}) Outcome`. `Proven` requires: no build failed, at least one test suite ran and passed, the re-scan ran with nothing new in the changed files, every baseline finding there was re-checked by its own tool, and every `Targets` ID is fixed. Modes: `ModeDefault` (related tests, else full), `ModeQuick` (related only), `ModeDeep` (full).
+- `fixproof.Recover(root, journalDir) (bool, error)` / `Pending(root, journalDir) bool`.
 
 ## Verify
 ```bash
@@ -40,3 +52,12 @@ go run ./cmd/shipwise scan .
 - Detection looks at the root and one directory level only, skipping hidden dirs, `node_modules`, `vendor`, venvs and build output — deeper manifests are mostly fixtures/examples (this repo's `testdata/`).
 - `pyproject.toml` is matched with a regex (no TOML in stdlib); a framework name quoted elsewhere (e.g. in `keywords`) can produce a false positive. Acceptable: detection only decides which scanners run.
 - A scanner that ignores `ctx` is reported not_checked at its deadline, but its goroutine lives until `Scan` returns. Panics inside goroutines the scanner starts itself cannot be recovered by the runner and crash the process.
+- Fix proof runs the **user's own toolchain from PATH** (git, go, npm/pnpm/yarn, python -m pytest, cargo, `node_modules/.bin/{jest,vitest}`). Decision #22.6: argv only, never `sh -c`, never `npx` (it can download and run packages the project does not have). `internal/toolchain` is only for binaries Shipwise downloads.
+- No tests found ⇒ tests `not_checked` ⇒ fix **reverted** (decision #22.4, no opt-in flag). Same for `--quick` with no related tests.
+- Undo restores the patched files only: bytes, mode, mtime, plus created files and dirs. Side effects of the build/test commands themselves (`dist/`, caches, `.pytest_cache`) are not undone. pytest runs with `-p no:cacheprovider` to keep that small.
+- Re-scan compares findings by tool+rule+file (counts), not `Key()`. Key includes the line, so an edit above a finding would otherwise show it as "fixed" plus "new". A baseline finding whose tool was not_checked on the re-scan is `Unverified`, never fixed.
+- Related-test selection falls back to the full suite only when it ran **zero** tests. A timeout must not trigger a second full-suite run.
+- `go test -json` is parsed for counts; users see the plain lines (`goJSONText`). Go's runtime turns a SIGSEGV sent by `kill` into exit 2, so tests simulate a crash with SIGKILL.
+- Runners are detected at the project root only. Monorepo sub-packages are not built or tested yet.
+- Journal: `~/.cache/shipwise/fixproof/<sha256(root)[:8]>.json`, published with a hard link so two concurrent fixes on one project cannot both start. Remove it only through `--recover`: deleting it by hand loses the originals.
+- Claude Code's worktree guard refuses git commands aimed outside the worktree. Run demo repos from a script file in the scratchpad.
