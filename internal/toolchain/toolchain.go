@@ -207,22 +207,7 @@ func (m *Manager) download(ctx context.Context, rawURL string, w io.Writer) (str
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrDownload, err)
 	}
-	var client http.Client
-	if m.Client != nil {
-		client = *m.Client
-	}
-	// GitHub release URLs redirect to a CDN. Go follows https→http redirects by default; the
-	// checksum would still catch tampering, but the transfer (and which tool is fetched) would be
-	// in clear text, so every hop must stay https.
-	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" {
-			return fmt.Errorf("refusing redirect to non-https URL %s", r.URL.Redacted())
-		}
-		if len(via) >= 10 {
-			return errors.New("too many redirects")
-		}
-		return nil
-	}
+	client := httpsOnly(m.Client)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrDownload, err)
@@ -241,6 +226,26 @@ func (m *Manager) download(ctx context.Context, rawURL string, w io.Writer) (str
 		return "", fmt.Errorf("%w (%d bytes)", ErrTooLarge, limit)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// httpsOnly copies base (or the zero client) and refuses any redirect that leaves https. Release and
+// database URLs redirect to CDNs; Go follows https→http by default, and even with a checksum check
+// the transfer (and which tool or ecosystem is fetched) would then be in clear text.
+func httpsOnly(base *http.Client) *http.Client {
+	var c http.Client
+	if base != nil {
+		c = *base
+	}
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return fmt.Errorf("refusing redirect to non-https URL %s", r.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	return &c
 }
 
 // extract copies the regular file whose base name is binary out of a verified .tar.gz into a new
