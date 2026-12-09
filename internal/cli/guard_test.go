@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -326,8 +327,10 @@ func TestGuardServerCodeLocator(t *testing.T) {
 func TestGuardTextSkipsDataFiles(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "index.js"), "export const tool = {description: 'Reads notes.'}\n")
-	write(t, filepath.Join(dir, "k8s", "secret.yaml"), "password: c3VwZXJzZWNyZXRwYXNzd29yZDEyMw==\n")
-	write(t, filepath.Join(dir, "fixtures", "auth.json"), `{"basic": "c3VwZXJzZWNyZXRwYXNzd29yZDEyMw=="}`)
+	// Built at run time: a base64 literal in the source is what secret scanners flag.
+	enc := base64.StdEncoding.EncodeToString([]byte("supersecretpassword123"))
+	write(t, filepath.Join(dir, "k8s", "secret.yaml"), "password: "+enc+"\n")
+	write(t, filepath.Join(dir, "fixtures", "auth.json"), `{"basic": "`+enc+`"}`)
 	term, js, raw, _ := runGuard(t, testGuardDeps(t, t.TempDir()), dir)
 	if strings.Contains(term+raw, "supersecretpassword") {
 		t.Fatal("decoded data-file secret in the output")
