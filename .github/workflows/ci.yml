@@ -56,8 +56,10 @@ jobs:
             shipwise-tools-${{ runner.os }}-${{ runner.arch }}-
       - name: e2e against testdata/fixtures
         # Tools Shipwise downloads itself must run here; semgrep is PATH opt-in only, so it may gate.
+        # lodash-upgrade: the real `shipwise fix` upgrade of the node-express fixture must be kept
+        # (npm is preinstalled on the runner), not merely refused.
         env:
-          SHIPWISE_E2E_REQUIRE_TOOLS: gitleaks,osv-scanner,ruff
+          SHIPWISE_E2E_REQUIRE_TOOLS: gitleaks,osv-scanner,ruff,lodash-upgrade
         run: make e2e
       # Self-scan leaves out testdata/fixtures only (deliberately vulnerable, fake secrets).
       - name: scan this repository

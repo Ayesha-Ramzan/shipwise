@@ -14,12 +14,14 @@ updated: 2026-12-09
 - `testdata/guard/` — Shipwise Guard fixtures (static, never run): poisoned/unicode/exfil/shell-exec/rug-pull servers, configs, skills, clean servers. `README.md` = index; each fixture README = expected findings with proposed `guard/...` rule IDs.
 - `scripts/gen-guard-unicode.py` — generates `testdata/guard/unicode-hidden/` from ASCII escapes; `--check` (run by `make lint`) fails if the output is stale.
 - `e2e/scan_test.go` — build tag `e2e`: builds the binary, scans a temp copy of each fixture with `--format json`, checks report invariants and the `fixtures` expectation table.
+- `e2e/fix_test.go` — build tag `e2e`: `shipwise fix` on git copies of the fixtures. `TestFixPatch` (clean-go): good patch kept (only `main.go` changes), test-breaking patch restored byte-for-byte, dirty target refused (exit 2); none may leave a journal. `TestFixUpgradeLodash` (node-express, needs npm + network): kept ⇒ only `package.json`/`package-lock.json` change, no `node_modules`; not proven ⇒ tree identical. Patches in `e2e/testdata/*.diff` (made with `diff -u`).
 - `scripts/self-scan.sh` — scans the tracked repo files minus `testdata/fixtures/` and `testdata/guard/` with the built binary.
 - `Makefile` — `build`, `test`, `e2e`, `lint`, `self-scan`, `clean`.
 - `.github/workflows/ci.yml` — job `test` (lint, unit tests, build) and job `e2e` (e2e + self-scan, cache of `~/.cache/shipwise/{tools,osv-db}`).
 
 ## Public interfaces
-- `SHIPWISE_E2E_REQUIRE_TOOLS=<tool,tool|all>` — e2e fails when a listed tool is unregistered or `not_checked` (otherwise logged as `GATED`). CI requires `gitleaks,osv-scanner,ruff`; semgrep is PATH opt-in only, so it gates in CI.
+- `SHIPWISE_E2E_REQUIRE_TOOLS=<tool,tool|all>` — e2e fails when a listed tool is unregistered or `not_checked` (otherwise logged as `GATED`). CI requires `gitleaks,osv-scanner,ruff,lodash-upgrade`; semgrep is PATH opt-in only, so it gates in CI.
+- `lodash-upgrade` is also a name for `SHIPWISE_E2E_REQUIRE_TOOLS`: the node-express upgrade must be kept, not merely refused. If a new advisory ever hits the fixed lodash version, `fix` correctly refuses and this check fails: that is a real signal about the fixture, bump its expectation deliberately.
 - Adding a fixture: new dir under `testdata/fixtures/` with a README listing its findings, plus one row in the `fixtures` table in `e2e/scan_test.go`.
 
 ## Verify
@@ -38,4 +40,6 @@ make self-scan
 - Fixture expectations are a minimum set matched by tool/category/file plus rule ID or `name@version` in the title — never by advisory ID, which changes as the OSV database grows.
 - gitleaks allowlists AWS keys ending in `EXAMPLE`; the fixtures use made-up keys of other shapes. Keep fake secrets matching a specific gitleaks rule (checked with the pinned binary).
 - `clean-go` uses the repo's Go version in its `go` directive; osv-scanner checks that stdlib version, so a new stdlib advisory makes it fail — bump the directive.
+- The fix e2e checks "byte-for-byte unchanged" over every file outside `.git` (content + mode) and that no journal remains at `<user cache>/shipwise/fixproof/<first 8 bytes of sha256(real root)>.json`. It found #45: plain `go build ./...` writes the executable into the project root for a single main package; fixproof now builds with `-o os.DevNull` (qa fixed it under a grant, test `suites_build_test.go`). Never loosen this check to get green.
+- The fix e2e takes a few minutes (it runs real `go build/test`, scanners and npm), so it stays behind the `e2e` tag.
 - The worktree guard misreads commands containing `gitleaks` or `osv-scanner scan source` (issue #4): rename scratch binaries or run them from a script file.
