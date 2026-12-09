@@ -7,6 +7,7 @@ updated: 2026-12-09
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-09: #46 OSV Remedy target must have no known advisory (closes #37). #44 Remedy shown in JSON + terminal report (closes #38).
 - 2026-12-09: #40 MCP `verify_fix` (keep:false default via `ProveOptions.Trial`; Phase 2/3 agent side done). #39 x/sys v0.44.0 (self-scan clean).
 - 2026-12-09: #36 `shipwise fix --finding` npm upgrade with proof in a temp copy (closes #21; Phase 3 core done). Stale remote agent branches deleted (all contained in main).
 - 2026-12-09: #31 structured upgrade `Remedy` on OSV findings (closes #23).
@@ -16,9 +17,8 @@ updated: 2026-12-09
 
 ## In flight
 - core: #41 Guard G2 `shipwise guard` (configs + local folders; hard task) → then #42 test time < 30 s (`slow` tag).
-- scanners: #37 Remedy target must have no known advisory (real lodash fix refused until then: 4.18.0 is itself vulnerable) → then #43 built-in Guard checks 2/3 without Semgrep (owner approved 2026-12-09).
-- report: #38 Remedy in JSON/terminal · qa: #34 fix e2e. Four agents active at once: owner asked for speed (2026-12-09); the tasks touch separate files.
-- Not yet assigned: G2b package targets, static tool extraction + `guard lock`, Guard G4 report grade, G5 agent tools, G6 qa e2e, G7 live. scanners stopped (idle).
+- scanners: #43 built-in Guard checks 2/3 without Semgrep. qa: #34 fix e2e. report and agent idle. Core, scanners and qa restarted 2026-12-09 (owner: speed).
+- Not yet assigned: G2b package targets, static tool extraction + `guard lock`, Guard G4 report grade, G5 agent tools, G6 qa e2e, G7 live.
 - Messaging: sessions launch with `--name <role>` but still list as one shared display name → use `team send <agent> …`.
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
