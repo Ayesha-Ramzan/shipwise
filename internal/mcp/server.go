@@ -28,6 +28,9 @@ type Config struct {
 	Scanners []engine.Scanner
 	Timeout  time.Duration // per scanner; zero means engine.DefaultTimeout
 	Version  string
+	// JournalDir is fixproof's crash journal directory for verify_fix; "" means the user cache dir,
+	// the same one `shipwise fix --recover` reads.
+	JournalDir string
 }
 
 type server struct {
@@ -108,6 +111,8 @@ func New(cfg Config) *sdk.Server {
 			"Read-only: it does not change any file.",
 		Annotations: readOnly("Explain a finding"),
 	}, s.explain)
+
+	s.addVerifyFix(srv)
 	return srv
 }
 
