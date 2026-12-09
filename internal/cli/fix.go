@@ -81,19 +81,19 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	if fixproof.Pending(root, journalDir) {
 		return usageErr("a previous fix was interrupted before it finished; run `shipwise fix --recover` first")
 	}
-	if *patchFile == "" {
-		if *findingID != "" {
-			return usageErr("no automatic fix is known for %s yet; pass the change with --patch", *findingID)
+	if *patchFile == "" && *findingID == "" {
+		return usageErr("nothing to do: pass --finding ID (automatic fix) and/or --patch file.diff")
+	}
+	var patch []byte
+	var files []fixproof.FileDiff
+	if *patchFile != "" {
+		var err error
+		if patch, err = readPatch(*patchFile); err != nil {
+			return usageErr("%v", err)
 		}
-		return usageErr("nothing to do: pass --patch file.diff (and optionally --finding ID)")
-	}
-	patch, err := readPatch(*patchFile)
-	if err != nil {
-		return usageErr("%v", err)
-	}
-	files, err := fixproof.ParsePatch(patch)
-	if err != nil {
-		return usageErr("%v", err)
+		if files, err = fixproof.ParsePatch(patch); err != nil {
+			return usageErr("%v", err)
+		}
 	}
 
 	project := detect.Detect(root)
@@ -106,18 +106,13 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	beforeCard := engine.Score(before)
 	baseline := allFindings(before)
 	var targets []string
+	var target engine.Finding
 	if *findingID != "" {
-		if !slices.ContainsFunc(baseline, func(f engine.Finding) bool { return f.ID == *findingID }) {
+		i := slices.IndexFunc(baseline, func(f engine.Finding) bool { return f.ID == *findingID })
+		if i < 0 {
 			return usageErr("finding %s is not in the current scan of %s", *findingID, project.Root)
 		}
-		targets = []string{*findingID}
-	}
-
-	fmt.Fprintf(stdout, "\nProposed change (%d files):\n\n", len(files))
-	stdout.Write(patch)
-	if !*yes && !confirm(stdin, stdout, "\nApply this change and verify it? It is kept only if build, tests and re-scan pass. [y/N] ") {
-		fmt.Fprintln(stdout, "Not applied. Nothing was changed.")
-		return ExitNotKept
+		target, targets = baseline[i], []string{*findingID}
 	}
 
 	mode := fixproof.ModeDefault
@@ -127,9 +122,28 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	case *deep:
 		mode = fixproof.ModeDeep
 	}
+	// One reader for every prompt: a fresh bufio.Reader per question could swallow the next answer.
+	in := bufio.NewReader(stdin)
+	verifyOpts := fixproof.Options{Scanners: scanners, Mode: mode, Timeout: *timeout, ScanTimeout: *scanTimeout}
+
+	if patch == nil {
+		return fixUpgrade(ctx, upgradeRun{
+			root: root, project: project, finding: target, baseline: baseline, before: beforeCard,
+			scanners: scanners, verify: verifyOpts, yes: *yes, allowDirty: *allowDirty, in: in,
+		}, stdout, stderr)
+	}
+
+	fmt.Fprintf(stdout, "\nProposed change (%d files):\n\n", len(files))
+	stdout.Write(patch)
+	if !*yes && !confirm(in, stdout, "\nApply this change and verify it? It is kept only if build, tests and re-scan pass. [y/N] ") {
+		fmt.Fprintln(stdout, "Not applied. Nothing was changed.")
+		return ExitNotKept
+	}
+
+	verifyOpts.Targets = targets
 	opts := fixproof.ProveOptions{
 		Apply:  fixproof.ApplyOptions{AllowDirty: *allowDirty, JournalDir: journalDir},
-		Verify: fixproof.Options{Scanners: scanners, Mode: mode, Timeout: *timeout, ScanTimeout: *scanTimeout, Targets: targets},
+		Verify: verifyOpts,
 	}
 	fmt.Fprintln(stdout, "\nApplying and verifying…")
 	proof, err := fixproof.Prove(ctx, project, patch, baseline, opts)
@@ -193,9 +207,9 @@ func allFindings(results []engine.Result) []engine.Finding {
 }
 
 // confirm reads one answer line; anything but y/yes (including EOF) is no.
-func confirm(in io.Reader, out io.Writer, question string) bool {
+func confirm(in *bufio.Reader, out io.Writer, question string) bool {
 	fmt.Fprint(out, question)
-	line, _ := bufio.NewReader(in).ReadString('\n')
+	line, _ := in.ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":
 		return true
@@ -203,32 +217,34 @@ func confirm(in io.Reader, out io.Writer, question string) bool {
 	return false
 }
 
+// printStep prints one build/test/install step; a failed step shows the end of its output.
+func printStep(w io.Writer, s fixproof.Step) {
+	line := fmt.Sprintf("  %-24s %-11s", s.Name, s.Status)
+	if s.Selection != "" {
+		line += " " + s.Selection
+	}
+	if s.Passed >= 0 {
+		line += fmt.Sprintf(" — %d passed, %d failed", s.Passed, max(s.Failed, 0))
+	}
+	if s.Reason != "" {
+		line += " (" + s.Reason + ")"
+	}
+	fmt.Fprintln(w, line)
+	if s.Status == engine.StatusFail && s.Output != "" {
+		for _, l := range lastLines(s.Output, 15) {
+			fmt.Fprintln(w, "      │ "+l)
+		}
+	}
+}
+
 func printOutcome(w io.Writer, p fixproof.Proof) {
 	o := p.Outcome
 	fmt.Fprintf(w, "\nVerification (%s):\n", strings.Join(p.Changed, ", "))
-	step := func(s fixproof.Step) {
-		line := fmt.Sprintf("  %-24s %-11s", s.Name, s.Status)
-		if s.Selection != "" {
-			line += " " + s.Selection
-		}
-		if s.Passed >= 0 {
-			line += fmt.Sprintf(" — %d passed, %d failed", s.Passed, max(s.Failed, 0))
-		}
-		if s.Reason != "" {
-			line += " (" + s.Reason + ")"
-		}
-		fmt.Fprintln(w, line)
-		if s.Status == engine.StatusFail && s.Output != "" {
-			for _, l := range lastLines(s.Output, 15) {
-				fmt.Fprintln(w, "      │ "+l)
-			}
-		}
-	}
 	for _, s := range o.Builds {
-		step(s)
+		printStep(w, s)
 	}
 	for _, s := range o.Tests {
-		step(s)
+		printStep(w, s)
 	}
 	scan := fmt.Sprintf("  %-24s %-11s %d fixed, %d new, %d not re-checked", "re-scan", o.Scan.Status, len(o.Fixed), len(o.Introduced), len(o.Unverified))
 	if o.Scan.Reason != "" {
