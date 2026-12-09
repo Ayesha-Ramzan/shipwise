@@ -404,7 +404,19 @@ func osvPackageFindings(pkg osvPackage, file string) []engine.Finding {
 		Location: engine.Location{File: file},
 		CWE:      sortedKeys(cwes),
 		OWASP:    []string{"A06:2021"},
+		Remedy:   osvRemedy(pkg.Package.Ecosystem, name, version, target, unfixed),
 	}}
+}
+
+// osvRemedy is the machine-readable fix for `shipwise fix` (decision #22): set only when one
+// published version fixes every grouped advisory. With an unfixed advisory, no fixed version at
+// all, or no ecosystem from osv-scanner, an upgrade is not a complete, deterministic fix, so the
+// finding has no Remedy and the Solution text stays advice for a human.
+func osvRemedy(ecosystem, name, version, target string, unfixed []string) *engine.Remedy {
+	if target == "" || len(unfixed) > 0 || ecosystem == "" {
+		return nil
+	}
+	return &engine.Remedy{Kind: engine.RemedyUpgrade, Ecosystem: ecosystem, Package: name, From: version, To: target}
 }
 
 // osvAdvisories turns osv-scanner's alias groups into advisories with their ranges for this
