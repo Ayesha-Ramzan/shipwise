@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Shipwise",
+          "version": "test",
+          "rules": [
+            {
+              "id": "semgrep/sqli",
+              "name": "sqli",
+              "shortDescription": {
+                "text": "SQL query built from user input"
+              },
+              "help": {
+                "text": "Use a parameterized query."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "category": "security",
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "CWE-89",
+                  "A03:2021"
+                ]
+              }
+            },
+            {
+              "id": "gitleaks/aws-key",
+              "name": "aws-key",
+              "shortDescription": {
+                "text": "AWS access key committed"
+              },
+              "help": {
+                "text": "Revoke the key and load it from the environment."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "category": "secret",
+                "security-severity": "8.0",
+                "tags": [
+                  "secret"
+                ]
+              }
+            },
+            {
+              "id": "osv-scanner/GHSA-x",
+              "name": "GHSA-x",
+              "shortDescription": {
+                "text": "lodash 4.17.20 has a known prototype pollution bug"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "category": "dependency",
+                "security-severity": "5.0",
+                "tags": [
+                  "dependency"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "warning",
+              "message": {
+                "text": "not checked: ruff: ruff not installed"
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "semgrep/sqli",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "SQL query built from user input Risk: An attacker can read or change any row in the database. Solution: Use a parameterized query."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/db.js",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "properties": {
+            "category": "security",
+            "cwe": [
+              "CWE-89"
+            ],
+            "findingId": "semgrep|sqli|src/db.js:12",
+            "fixStatus": "suggested",
+            "owasp": [
+              "A03:2021"
+            ],
+            "severity": "critical",
+            "tool": "semgrep"
+          }
+        },
+        {
+          "ruleId": "gitleaks/aws-key",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "AWS access key committed Risk: Anyone with the repo can use the key. Solution: Revoke the key and load it from the environment."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".env",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "properties": {
+            "category": "secret",
+            "findingId": "gitleaks|aws-key|.env:3",
+            "fixStatus": "manual",
+            "severity": "high",
+            "tool": "gitleaks"
+          }
+        },
+        {
+          "ruleId": "osv-scanner/GHSA-x",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "lodash 4.17.20 has a known prototype pollution bug"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "category": "dependency",
+            "findingId": "osv|GHSA-x|package-lock.json",
+            "fixStatus": "suggested",
+            "remedy": {
+              "kind": "upgrade",
+              "ecosystem": "npm",
+              "package": "lodash",
+              "from": "4.17.20",
+              "to": "4.17.21"
+            },
+            "severity": "medium",
+            "tool": "osv-scanner"
+          }
+        }
+      ],
+      "properties": {
+        "checks": {
+          "fail": 4,
+          "notChecked": 1,
+          "pass": 1,
+          "ran": 5
+        },
+        "scoreLabel": "known checks passing",
+        "scorePercentOf100": 16
+      }
+    }
+  ]
+}

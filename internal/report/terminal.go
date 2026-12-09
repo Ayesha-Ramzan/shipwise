@@ -50,11 +50,11 @@ func Terminal(w io.Writer, p engine.Project, results []engine.Result, card engin
 	t.line("Date:     %s", now.Format("2006-01-02"))
 
 	t.line("")
-	t.score(r)
+	t.score(r.Score)
 	t.line("")
 	t.findings(r)
 	t.line("")
-	t.notChecked(r)
+	t.notChecked(r.Score, r.NotChecked)
 	t.line("")
 	s := r.Summary
 	t.line("Checks: %d ran · %d pass · %d fail · %d not checked", s.Ran, s.Pass, s.Fail, s.NotChecked)
@@ -82,13 +82,13 @@ func (t *tw) paint(code, s string) string {
 	return code + s + ansiReset
 }
 
-func (t *tw) score(r Report) {
+func (t *tw) score(s Score) {
 	t.line(t.paint(ansiBold, "Score — "+ScoreLabel))
-	if r.Score.Overall.Percent == nil {
+	if s.Overall.Percent == nil {
 		t.line("  not available — no check ran, so nothing was checked")
 		return
 	}
-	before := r.Score.Before != nil
+	before := s.Before != nil
 	if before {
 		t.line("  %-12s %-8s   %s", "", BeforeLabel, AfterLabel)
 	}
@@ -105,8 +105,8 @@ func (t *tw) score(r Report) {
 		}
 		t.line("  %-12s %s  %s", name, t.paintScore(a, pad(scoreText(&a), 8)), counts)
 	}
-	row("overall", r.Score.Before, r.Score.Overall)
-	for _, c := range r.Score.Categories {
+	row("overall", s.Before, s.Overall)
+	for _, c := range s.Categories {
 		row(string(c.Category), c.Before, c.Tally)
 	}
 	t.line("  %s", t.paint(ansiDim, "A check that did not run counts as not passing."))
@@ -147,7 +147,7 @@ func (t *tw) findings(r Report) {
 	for sev := engine.SeverityCritical; sev >= engine.SeverityInfo; sev-- {
 		var group []Finding
 		for _, f := range r.Findings {
-			if f.sev == sev {
+			if f.rank() == sev {
 				group = append(group, f)
 			}
 		}
@@ -158,26 +158,103 @@ func (t *tw) findings(r Report) {
 		t.line("  %s", t.paint(severityColor[sev]+ansiBold, fmt.Sprintf("%s (%d)", strings.ToUpper(sev.String()), len(group))))
 		for _, f := range group {
 			n++
-			t.line("  %d. %s", n, orMissing(f.Title, "untitled finding"))
-			t.line("     Where:    %s  %s", f.Location, t.paint(ansiDim, "("+f.Tool+" "+f.RuleID+")"))
-			t.line("     Risk:     %s", orMissing(f.Risk, "not described by the tool"))
-			t.line("     Solution: %s", orMissing(f.Solution, "not described by the tool"))
-			if f.Remedy != nil {
-				t.line("     Auto-fix: shipwise fix --finding %s%s", shellQuote(f.ID), remedySummary(f.Remedy))
-			}
+			t.finding(n, f, false, false)
 		}
 	}
 }
 
-func (t *tw) notChecked(r Report) {
-	t.line(t.paint(ansiBold, fmt.Sprintf("Not checked (%d)", len(r.NotChecked))))
+// finding prints one finding: problem, where, risk, solution, fix status, auto-fix command and the
+// code diff when there is one. tag adds the severity to the title line (lists that mix severities);
+// resolved words the fix status for a finding that is gone from the later scan.
+func (t *tw) finding(n int, f Finding, tag, resolved bool) {
+	title := orMissing(f.Title, "untitled finding")
+	if tag {
+		title = t.paint(severityColor[f.rank()]+ansiBold, "["+strings.ToUpper(f.Severity)+"]") + " " + title
+	}
+	t.line("  %d. %s", n, title)
+	t.line("     Where:    %s  %s", f.Location, t.paint(ansiDim, "("+f.Tool+" "+f.RuleID+")"))
+	t.line("     Risk:     %s", orMissing(f.Risk, "not described by the tool"))
+	t.line("     Solution: %s", orMissing(f.Solution, "not described by the tool"))
+	fix := fixLabel(f.Fix.Status, resolved)
+	if f.Fix.Note != "" {
+		fix += " — " + f.Fix.Note
+	}
+	t.line("     Fix:      %s", fix)
+	if offerAutoFix(f, resolved) {
+		t.line("     Auto-fix: shipwise fix --finding %s%s", shellQuote(f.ID), remedySummary(f.Remedy))
+	}
+	if f.Fix.Diff == "" {
+		return
+	}
+	t.line("     Diff:")
+	for _, l := range diffLines(f.Fix.Diff) {
+		text := "       " + l.Text
+		switch l.Class {
+		case "add":
+			text = t.paint(ansiGreen, text)
+		case "del":
+			text = t.paint(ansiRed, text)
+		case "hunk":
+			text = t.paint(ansiDim, text)
+		}
+		t.line("%s", text)
+	}
+}
+
+// offerAutoFix: the command is only useful while there is something left to fix. After the fix was
+// applied (or the finding is gone) printing it would invite running a fix twice.
+func offerAutoFix(f Finding, resolved bool) bool {
+	return f.Remedy != nil && !resolved && f.Fix.Status != FixApplied
+}
+
+// fixLabel words a fix status. resolved is true for a finding that is gone from the later scan, so
+// "manual" reads "resolved by a manual change" instead of "needs your change".
+func fixLabel(s FixStatus, resolved bool) string {
 	switch {
-	case r.Score.Overall.Total == 0:
+	case s == FixApplied:
+		return "applied — build, tests and re-scan passed"
+	case s == FixSuggested && resolved:
+		return "resolved after a suggested fix"
+	case s == FixSuggested:
+		return "suggested — not applied"
+	case resolved:
+		return "resolved by a manual change"
+	}
+	return "manual — needs your change"
+}
+
+// diffLine is one line of a unified diff with the class a renderer colors it by.
+type diffLine struct{ Class, Text string }
+
+// diffLines splits a unified diff for display. It only classifies lines; it never alters text.
+func diffLines(diff string) []diffLine {
+	var out []diffLine
+	for _, l := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
+		c := "ctx"
+		switch {
+		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+			c = "file"
+		case strings.HasPrefix(l, "@@"):
+			c = "hunk"
+		case strings.HasPrefix(l, "+"):
+			c = "add"
+		case strings.HasPrefix(l, "-"):
+			c = "del"
+		}
+		out = append(out, diffLine{Class: c, Text: l})
+	}
+	return out
+}
+
+func (t *tw) notChecked(s Score, skipped []engine.Skipped) {
+	t.line(t.paint(ansiBold, fmt.Sprintf("Not checked (%d)", len(skipped))))
+	switch {
+	case s.Overall.Total == 0:
 		t.line("  everything — no check ran (no scanner applies or none is installed)")
-	case len(r.NotChecked) == 0:
+	case len(skipped) == 0:
 		t.line("  none — every check that applies ran")
 	}
-	for _, s := range r.NotChecked {
+	for _, s := range skipped {
 		t.line("  - %s: %s", s.Tool, s.Reason)
 	}
 }

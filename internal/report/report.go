@@ -26,6 +26,30 @@ type Options struct {
 	Now time.Time
 	// Before is the scorecard of an earlier run. When set, scores show before → after columns.
 	Before *engine.Scorecard
+	// Fixes holds what `shipwise fix` did or proposes, by finding ID. The report never decides a
+	// fix status itself, so it does not import fixproof; the caller passes the facts in.
+	Fixes map[string]Fix
+	// ToolVersion is recorded in SARIF (tool.driver.version); empty omits it.
+	ToolVersion string
+}
+
+// FixStatus says what happened to a finding's fix. Only FixApplied claims a proven change.
+type FixStatus string
+
+const (
+	// FixApplied: the change is in the tree and build, tests and re-scan passed (fix proof).
+	FixApplied FixStatus = "applied_tested"
+	// FixSuggested: a fix is known but nothing was written.
+	FixSuggested FixStatus = "suggested"
+	// FixManual: no automatic fix; the user has to change the code.
+	FixManual FixStatus = "manual"
+)
+
+// Fix is the fix status of one finding, with the code diff when there is one.
+type Fix struct {
+	Status FixStatus `json:"status"`
+	Diff   string    `json:"diff,omitempty"` // unified diff, as shown to the user
+	Note   string    `json:"note,omitempty"`
 }
 
 // Report is the view model shared by every format, and also the JSON document itself.
@@ -99,8 +123,27 @@ type Finding struct {
 	// Remedy is set when `shipwise fix --finding <id>` can try the fix automatically. Absent, not
 	// null, otherwise, so agents can test for the key.
 	Remedy *engine.Remedy `json:"remedy,omitempty"`
+	// Fix is always present: every finding shows its fix status, even when it is just "manual".
+	Fix Fix `json:"fix"`
+}
 
-	sev engine.Severity
+// rank turns the severity word back into an engine.Severity. It is derived, not stored, so a
+// Report read back from JSON still groups correctly.
+func (f Finding) rank() engine.Severity { return engine.ParseSeverity(f.Severity) }
+
+// fixFor decides the fix of one finding. A missing or unknown status never claims more than the
+// evidence supports: a finding with a Remedy is "suggested", anything else "manual".
+func fixFor(f engine.Finding, fixes map[string]Fix) Fix {
+	fx := fixes[f.ID]
+	switch fx.Status {
+	case FixApplied, FixSuggested, FixManual:
+	default:
+		fx.Status = FixManual
+		if f.Remedy != nil {
+			fx.Status = FixSuggested
+		}
+	}
+	return fx
 }
 
 // Build assembles the view model. Findings from all results are deduped and ranked by the engine.
@@ -158,7 +201,7 @@ func Build(p engine.Project, results []engine.Result, card engine.Scorecard, opt
 		r.Findings = append(r.Findings, Finding{
 			ID: f.ID, Tool: f.Tool, RuleID: f.RuleID, Title: f.Title, Risk: f.Risk, Solution: f.Solution,
 			Severity: f.Severity.String(), Category: f.Category, Location: f.Location, CWE: f.CWE, OWASP: f.OWASP,
-			Remedy: f.Remedy, sev: f.Severity,
+			Remedy: f.Remedy, Fix: fixFor(f, opts.Fixes),
 		})
 	}
 
