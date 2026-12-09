@@ -56,8 +56,11 @@ func detectSuites(root string) []suite {
 
 type goSuite struct{}
 
+// build compiles every package and discards the output. Plain `go build ./...` writes the
+// executable into the project root when the pattern matches a single main package, so even a
+// restored fix left a new file in the user's tree (#45). os.DevNull also works on Windows (NUL).
 func (goSuite) build([]string) *command {
-	return &command{name: "build (go)", argv: []string{"go", "build", "./..."}}
+	return &command{name: "build (go)", argv: []string{"go", "build", "-o", os.DevNull, "./..."}}
 }
 
 func (goSuite) full() command {
