@@ -16,8 +16,9 @@ updated: 2026-12-09
 
 ## In flight
 - core: #41 Guard G2 `shipwise guard` (configs + local folders; hard task) → then #42 test time < 30 s (`slow` tag).
-- scanners: #37 Remedy target must have no known advisory (real lodash fix refused until then: 4.18.0 is itself vulnerable).
-- Queued (max two agents active): report #38 Remedy in JSON/terminal · qa #34 fix e2e. Gap to plan: Guard checks 2/3 need Semgrep, which is PATH opt-in → not_checked by default. Not yet assigned: G2b package targets, static tool extraction + `guard lock`, Guard G4 report grade, G5 agent tools, G6 qa e2e, G7 live. scanners stopped (idle).
+- scanners: #37 Remedy target must have no known advisory (real lodash fix refused until then: 4.18.0 is itself vulnerable) → then #43 built-in Guard checks 2/3 without Semgrep (owner approved 2026-12-09).
+- report: #38 Remedy in JSON/terminal · qa: #34 fix e2e. Four agents active at once: owner asked for speed (2026-12-09); the tasks touch separate files.
+- Not yet assigned: G2b package targets, static tool extraction + `guard lock`, Guard G4 report grade, G5 agent tools, G6 qa e2e, G7 live. scanners stopped (idle).
 - Messaging: sessions launch with `--name <role>` but still list as one shared display name → use `team send <agent> …`.
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
