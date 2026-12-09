@@ -7,6 +7,7 @@ updated: 2026-12-09
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-09: #48 qa fix e2e + go build no longer writes into the project (closes #34, #45). #49 built-in Guard capability/exfil checks (closes #43). #4 closed (stale).
 - 2026-12-09: #46 OSV Remedy target must have no known advisory (closes #37). #44 Remedy shown in JSON + terminal report (closes #38).
 - 2026-12-09: #40 MCP `verify_fix` (keep:false default via `ProveOptions.Trial`; Phase 2/3 agent side done). #39 x/sys v0.44.0 (self-scan clean).
 - 2026-12-09: #36 `shipwise fix --finding` npm upgrade with proof in a temp copy (closes #21; Phase 3 core done). Stale remote agent branches deleted (all contained in main).
@@ -16,10 +17,9 @@ updated: 2026-12-09
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## In flight
-- core: #41 Guard G2 `shipwise guard` (configs + local folders; hard task) → then #42 test time < 30 s (`slow` tag).
-- scanners: #43 built-in Guard checks 2/3 without Semgrep. qa: #34 fix e2e. report and agent idle. Core, scanners and qa restarted 2026-12-09 (owner: speed).
-- Not yet assigned: G2b package targets, static tool extraction + `guard lock`, Guard G4 report grade, G5 agent tools, G6 qa e2e, G7 live.
-- Messaging: sessions launch with `--name <role>` but still list as one shared display name → use `team send <agent> …`.
+- core: #47 Guard G2 (changes requested: self-scan flags a base64 literal in guard_test.go) → #42 test time < 30 s.
+- report: #50 HTML + SARIF + before/after. scanners: #51 deploy + web checks. qa: #52 release pipeline.
+- After #47 merges: report G4 grade, agent G5 guard_* MCP tools, qa G6 field test, core `review|test|explain|deploy` commands, G2b package targets, G7 `--live`, Phase 7 registry.
 
 ## Next (Phase 1 — `shipwise scan`, see PLAN.md)
 1. core: stack detection + parallel runner + dedupe + score
