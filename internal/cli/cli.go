@@ -30,6 +30,9 @@ Commands:
   scan [path]   detect the stack, run every applicable check, print findings and score
   fix           apply a change and keep it only if build, tests and re-scan pass
                 (--patch file.diff [--finding ID] [--yes] [--quick|--deep] [--recover])
+  guard [target]
+                check an agent config, or a local MCP server or skill folder, before you trust
+                it; with no target, the configs of this project and user (--online, --format)
   mcp           run the MCP server on stdin/stdout for coding agents (--root dir, repeatable)
   init          connect Shipwise to your coding agents: MCP config, skills, rules (--dry-run, --yes)
   version       print the version
@@ -61,6 +64,10 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		return Fix(ctx, args[1:], engine.Registered(), os.Stdin, stdout, stderr)
+	case "guard":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return Guard(ctx, args[1:], DefaultGuardDeps(), stdout, stderr)
 	case "mcp":
 		// The protocol owns stdin/stdout; mcp.Main logs to stderr only.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
