@@ -124,6 +124,40 @@ func TestWriteFilteredFailures(t *testing.T) {
 	}
 }
 
+func TestAdvisories(t *testing.T) {
+	db := &VulnDB{Dir: t.TempDir()}
+	lodash1, lodash2 := advisory("lodash", "lodash-es"), advisory("lodash")
+	writeDBZip(t, db.ZipPath("npm"), map[string]string{
+		"GHSA-lodash-1.json":   lodash1,
+		"GHSA-lodash-2.json":   lodash2,
+		"GHSA-lodashes-1.json": advisory("lodash-es"),
+		"README.txt":           "not an advisory",
+	})
+	got, err := db.Advisories("npm", []string{"lodash", "Lodash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s []string
+	for _, b := range got {
+		s = append(s, string(b))
+	}
+	sort.Strings(s)
+	want := []string{lodash1, lodash2}
+	sort.Strings(want)
+	if !reflect.DeepEqual(s, want) {
+		t.Fatalf("advisories = %v, want %v", s, want)
+	}
+	if got, err := db.Advisories("npm", []string{"not-vulnerable"}); err != nil || len(got) != 0 {
+		t.Fatalf("unknown package: %v %v", got, err)
+	}
+	if _, err := db.Advisories("PyPI", []string{"flask"}); !errors.Is(err, ErrNoIndex) {
+		t.Fatalf("missing database: %v", err)
+	}
+	if _, err := db.Advisories("../x", nil); !errors.Is(err, ErrNoIndex) {
+		t.Fatalf("bad ecosystem: %v", err)
+	}
+}
+
 func TestWriteEmpty(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "osv-scalibr", "PyPI", "all.zip")
 	if err := WriteEmpty(dst); err != nil {

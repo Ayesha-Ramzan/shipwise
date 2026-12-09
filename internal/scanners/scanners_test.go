@@ -94,7 +94,7 @@ func TestParseGitleaksEdgeCases(t *testing.T) {
 }
 
 func TestParseOSV(t *testing.T) {
-	got, err := parseOSV(readFixture(t, "osv.json"), root)
+	got, err := parseOSV(readFixture(t, "osv.json"), root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestParseOSV(t *testing.T) {
 func TestParseOSVLodashOneFindingLowestFix(t *testing.T) {
 	// Real advisory records for lodash@4.17.15 (from the OSV npm database). They also list sibling
 	// packages (lodash-es, lodash.template, lodash-rails) with other fixes, which must not count.
-	got, err := parseOSV(readFixture(t, "osv-lodash.json"), root)
+	got, err := parseOSV(readFixture(t, "osv-lodash.json"), root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestParseOSVEdgeCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseOSV([]byte(tc.in), root)
+			got, err := parseOSV([]byte(tc.in), root, nil)
 			if (err != nil) != tc.wantErr || len(got) != tc.want {
 				t.Fatalf("got %d findings, err %v", len(got), err)
 			}

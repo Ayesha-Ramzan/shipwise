@@ -188,6 +188,59 @@ func eventLess(a, b string) bool {
 	return compareVersions(a, b) < 0
 }
 
+// exactVersions turns an advisory's explicit "versions" list into ranges that affect exactly
+// those versions, so one range check covers both forms.
+func exactVersions(vs []string) []osvRange {
+	out := make([]osvRange, 0, len(vs))
+	for _, v := range vs {
+		if v != "" {
+			out = append(out, osvRange{{"introduced": v}, {"last_affected": v}})
+		}
+	}
+	return out
+}
+
+// affectingIDs lists the advisories that affect version v.
+func affectingIDs(v string, advisories []advisoryRanges) []string {
+	var ids []string
+	for _, a := range advisories {
+		for _, r := range a.ranges {
+			if affectedBy(v, r) {
+				ids = append(ids, a.id)
+				break
+			}
+		}
+	}
+	return ids
+}
+
+// lowestClean returns the lowest version newer than current that no advisory in all affects,
+// or "" when there is none. all must be every advisory for the package, not only those that
+// affect current: a fix release can carry a newer hole (lodash 4.18.0 fixes GHSA-r5fr but is hit
+// by GHSA-f23m, fixed in 4.18.1). Candidates are the "fixed" versions the advisories name, which
+// are published releases; a later clean release that no advisory names is not found.
+func lowestClean(current string, all []advisoryRanges) string {
+	var candidates []string
+	seen := map[string]bool{}
+	for _, a := range all {
+		for _, r := range a.ranges {
+			for _, e := range r {
+				if f := e["fixed"]; f != "" && !seen[f] && compareVersions(f, current) > 0 {
+					seen[f] = true
+					candidates = append(candidates, f)
+				}
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool { return compareVersions(candidates[i], candidates[j]) < 0 })
+	for _, c := range candidates {
+		if len(affectingIDs(c, all)) == 0 {
+			return c
+		}
+	}
+	return ""
+}
+
 // advisoryRanges is every relevant range of one advisory group for the scanned package.
 type advisoryRanges struct {
 	id     string
