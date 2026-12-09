@@ -86,6 +86,21 @@ type Finding struct {
 	Location Location `json:"location"`
 	CWE      []string `json:"cwe,omitempty"`
 	OWASP    []string `json:"owasp,omitempty"` // e.g. "A03:2021"
+	// Remedy is set only when Shipwise can fix the finding deterministically. nil means no known
+	// automatic fix; the Solution text is for humans and must never be parsed instead.
+	Remedy *Remedy `json:"remedy,omitempty"`
+}
+
+// RemedyUpgrade bumps a dependency to the lowest version that fixes every grouped advisory.
+const RemedyUpgrade = "upgrade"
+
+// Remedy is a machine-readable fix (decision #22).
+type Remedy struct {
+	Kind      string `json:"kind"`      // RemedyUpgrade
+	Ecosystem string `json:"ecosystem"` // OSV ecosystem name: "npm", "PyPI", "Go"
+	Package   string `json:"package"`
+	From      string `json:"from"`
+	To        string `json:"to"`
 }
 
 // Key identifies a finding for dedupe: two tools reporting the same rule family at the same place.
