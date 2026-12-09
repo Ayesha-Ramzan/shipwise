@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,6 +187,69 @@ func (d *VulnDB) WriteFiltered(ecosystem string, names []string, dst string) err
 		return err
 	}
 	return out.Close()
+}
+
+// maxAdvisoryBytes bounds one advisory read from the database; real ones are a few KB.
+const maxAdvisoryBytes = 4 << 20
+
+// Advisories returns the raw JSON of every advisory in an ecosystem's database whose affected
+// packages include one of names (exact names, as the index stores them). It reads the local copy
+// only: callers must Ensure the database first. Used to check that an upgrade target is not hit
+// by an advisory the scanned version is not affected by.
+func (d *VulnDB) Advisories(ecosystem string, names []string) ([][]byte, error) {
+	if !ecosystemName.MatchString(ecosystem) {
+		return nil, fmt.Errorf("%w: invalid ecosystem name %q", ErrNoIndex, ecosystem)
+	}
+	idx, err := d.index(ecosystem)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoIndex, err)
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		for _, e := range idx.Names[n] {
+			want[e] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil, nil
+	}
+	zr, err := zip.OpenReader(d.ZipPath(ecosystem))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoIndex, err)
+	}
+	defer zr.Close()
+	var out [][]byte
+	for _, f := range zr.File {
+		if !want[f.Name] {
+			continue
+		}
+		b, err := readZipEntry(f)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %v", ErrNoIndex, f.Name, err)
+		}
+		out = append(out, b)
+	}
+	if len(out) != len(want) {
+		// The index names entries the zip no longer holds: treat the answer as incomplete.
+		return nil, fmt.Errorf("%w: index and database disagree", ErrNoIndex)
+	}
+	return out, nil
+}
+
+func readZipEntry(f *zip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, maxAdvisoryBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxAdvisoryBytes {
+		return nil, errors.New("advisory too large")
+	}
+	return b, nil
 }
 
 // WriteEmpty writes a valid zip with no advisories: used to let osv-scanner list a project's

@@ -106,7 +106,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	default:
 		return notChecked(tool, "osv-scanner exited with code %d: %s", code, stderrTail(stderr))
 	}
-	findings, err := parseOSV(stdout, root)
+	findings, err := parseOSV(stdout, root, o.advisoryDB())
 	if err != nil {
 		return notChecked(tool, "%v", err)
 	}
@@ -126,6 +126,14 @@ func (o *OSV) osv(ctx context.Context, bin, root, dbDir string, extra ...string)
 	args = append(args, root)
 	env := []string{"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=" + dbDir}
 	return o.run(ctx, command{bin: bin, args: args, env: env})
+}
+
+// advisoryDB returns the database to check upgrade targets against, or nil (then no Remedy).
+func (o *OSV) advisoryDB() advisoryDB {
+	if a, ok := o.db.(advisoryDB); ok {
+		return a
+	}
+	return nil
 }
 
 // filterDB is implemented by toolchain.VulnDB.
@@ -303,26 +311,99 @@ type osvPackage struct {
 }
 
 type osvVuln struct {
-	ID       string   `json:"id"`
-	Summary  string   `json:"summary"`
-	Aliases  []string `json:"aliases"`
-	Affected []struct {
-		Package struct {
-			Name      string `json:"name"`
-			Ecosystem string `json:"ecosystem"`
-		} `json:"package"`
-		Ranges []struct {
-			Type   string              `json:"type"`
-			Events []map[string]string `json:"events"`
-		} `json:"ranges"`
-	} `json:"affected"`
+	ID               string        `json:"id"`
+	Summary          string        `json:"summary"`
+	Aliases          []string      `json:"aliases"`
+	Affected         []osvAffected `json:"affected"`
 	DatabaseSpecific struct {
 		Severity string   `json:"severity"`
 		CWEIDs   []string `json:"cwe_ids"`
 	} `json:"database_specific"`
 }
 
-func parseOSV(data []byte, root string) ([]engine.Finding, error) {
+// osvAffected is one affected package of an advisory.
+type osvAffected struct {
+	Package struct {
+		Name      string `json:"name"`
+		Ecosystem string `json:"ecosystem"`
+	} `json:"package"`
+	Ranges []struct {
+		Type   string              `json:"type"`
+		Events []map[string]string `json:"events"`
+	} `json:"ranges"`
+	Versions []string `json:"versions"`
+}
+
+// versionRanges is the package's affected versions as ranges: ECOSYSTEM/SEMVER ranges plus the
+// explicit version list (GHSA-f23m lists 4.17.23 there as well as in its range). GIT ranges hold
+// commit hashes, which are no use for version comparison.
+func (af osvAffected) versionRanges() []osvRange {
+	var out []osvRange
+	for _, r := range af.Ranges {
+		if r.Type == "ECOSYSTEM" || r.Type == "SEMVER" {
+			out = append(out, osvRange(r.Events))
+		}
+	}
+	return append(out, exactVersions(af.Versions)...)
+}
+
+// advisoryDB reads every advisory for a package from the local databases (toolchain.VulnDB).
+type advisoryDB interface {
+	Advisories(ecosystem string, names []string) ([][]byte, error)
+}
+
+// packageAdvisories returns every non-withdrawn advisory the database holds for name in
+// ecosystem, with the ranges for that package only. An error means the answer may be
+// incomplete; the caller then sets no Remedy.
+func packageAdvisories(db advisoryDB, ecosystem, name string) ([]advisoryRanges, error) {
+	raw, err := db.Advisories(ecosystem, nameVariants(name))
+	if err != nil {
+		return nil, err
+	}
+	var out []advisoryRanges
+	for _, b := range raw {
+		var v struct {
+			ID        string        `json:"id"`
+			Withdrawn string        `json:"withdrawn"`
+			Affected  []osvAffected `json:"affected"`
+		}
+		if err := json.Unmarshal(b, &v); err != nil {
+			return nil, fmt.Errorf("unreadable advisory in the %s database: %v", ecosystem, err)
+		}
+		if v.Withdrawn != "" {
+			continue
+		}
+		a := advisoryRanges{id: v.ID}
+		for _, af := range v.Affected {
+			if samePackage(ecosystem, name, af) {
+				a.ranges = append(a.ranges, af.versionRanges()...)
+			}
+		}
+		if len(a.ranges) > 0 {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// samePackage compares as osv-scanner matches: PyPI names case- and separator-insensitive
+// (PEP 503), other ecosystems by exact name. An ecosystem suffix ("Debian:12") is a different
+// distribution, not this package.
+func samePackage(ecosystem, name string, af osvAffected) bool {
+	if af.Package.Ecosystem != ecosystem {
+		return false
+	}
+	if ecosystem == "PyPI" {
+		norm := func(s string) string { return pep503.ReplaceAllString(strings.ToLower(s), "-") }
+		return norm(af.Package.Name) == norm(name)
+	}
+	return af.Package.Name == name
+}
+
+// parseOSV turns osv-scanner's report into findings. db, when set, is used to check every
+// upgrade target against all advisories for the package; without it no finding gets a Remedy,
+// because an unchecked target may itself be vulnerable.
+func parseOSV(data []byte, root string, db advisoryDB) ([]engine.Finding, error) {
 	var out osvOutput
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("unreadable osv-scanner report: %v", err)
@@ -334,7 +415,7 @@ func parseOSV(data []byte, root string) ([]engine.Finding, error) {
 	for _, res := range *out.Results {
 		file := relPath(root, res.Source.Path)
 		for _, pkg := range res.Packages {
-			findings = append(findings, osvPackageFindings(pkg, file)...)
+			findings = append(findings, osvPackageFindings(pkg, file, db)...)
 		}
 	}
 	return findings, nil
@@ -353,7 +434,7 @@ type osvAdvisory struct {
 // osvPackageFindings emits ONE finding per vulnerable package version: the action a user takes is
 // "upgrade this package", so five lodash advisories are one item with one target version, not five
 // items with five different "fixed" versions.
-func osvPackageFindings(pkg osvPackage, file string) []engine.Finding {
+func osvPackageFindings(pkg osvPackage, file string, db advisoryDB) []engine.Finding {
 	advisories := osvAdvisories(pkg)
 	if len(advisories) == 0 {
 		return nil
@@ -392,20 +473,55 @@ func osvPackageFindings(pkg osvPackage, file string) []engine.Finding {
 	if len(advisories) == 1 {
 		title = fmt.Sprintf("%s@%s: known vulnerability: %s", name, version, advisories[0].summary)
 	}
-	return []engine.Finding{{
+	findings := []engine.Finding{{
 		ID:       fmt.Sprintf("osv-scanner|%s|%s@%s", file, name, version),
 		Tool:     "osv-scanner",
 		RuleID:   name + "@" + version,
 		Title:    title,
 		Risk:     fmt.Sprintf("Published vulnerabilities in %s %s, exploitable through any code path that uses the package: %s.", name, version, strings.Join(lines, "; ")),
-		Solution: osvSolution(name, version, target, unfixed, len(advisories)),
 		Severity: sev,
 		Category: engine.CategoryDependency,
 		Location: engine.Location{File: file},
 		CWE:      sortedKeys(cwes),
 		OWASP:    []string{"A06:2021"},
-		Remedy:   osvRemedy(pkg.Package.Ecosystem, name, version, target, unfixed),
 	}}
+	f := &findings[0]
+	f.Solution = osvSolution(name, version, target, unfixed, len(advisories))
+	f.Remedy = osvRemedy(pkg.Package.Ecosystem, name, version, target, unfixed)
+	if f.Remedy != nil {
+		f.Solution, f.Remedy = checkTarget(db, f.Remedy, ranges, f.Solution)
+	}
+	return findings
+}
+
+// checkTarget re-checks an upgrade target against EVERY advisory the database holds for the
+// package. lowestFix only sees the advisories that affect the scanned version, so its target can
+// carry a newer hole (#37: lodash 4.17.15 → 4.18.0, hit by GHSA-f23m). The Remedy then moves to
+// the lowest version no known advisory affects, or is dropped when there is none or the database
+// cannot answer: `shipwise fix` must never be pointed at a version known to be vulnerable.
+func checkTarget(db advisoryDB, r *engine.Remedy, reported []advisoryRanges, solution string) (string, *engine.Remedy) {
+	if db == nil {
+		return solution, nil
+	}
+	all, err := packageAdvisories(db, r.Ecosystem, r.Package)
+	if err != nil {
+		return solution, nil
+	}
+	// The reported advisories come from the same database; adding them guards against a
+	// filtered or lagging copy that lacks one.
+	all = append(all, reported...)
+	clean := lowestClean(r.From, all)
+	if clean == "" {
+		return fmt.Sprintf("%s Every newer version of %s named in the vulnerability database, %s included, is affected by a known advisory, so no upgrade is known to be clean: also replace or remove the package, or apply the advisories' mitigations.",
+			solution, r.Package, r.To), nil
+	}
+	if clean != r.To {
+		solution = fmt.Sprintf("Upgrade %s from %s to %s, the lowest version that no known advisory affects (%s fixes these but is itself affected by %s), then update the lockfile and re-run the tests.",
+			r.Package, r.From, clean, r.To, strings.Join(affectingIDs(r.To, all), ", "))
+	}
+	out := *r
+	out.To = clean
+	return solution, &out
 }
 
 // osvRemedy is the machine-readable fix for `shipwise fix` (decision #22): set only when one
@@ -470,12 +586,7 @@ func osvAdvisories(pkg osvPackage) []osvAdvisory {
 				if !strings.EqualFold(af.Package.Name, pkg.Package.Name) {
 					continue
 				}
-				for _, r := range af.Ranges {
-					// GIT ranges hold commit hashes, which are no use as an upgrade target.
-					if r.Type == "ECOSYSTEM" || r.Type == "SEMVER" {
-						a.ranges = append(a.ranges, osvRange(r.Events))
-					}
-				}
+				a.ranges = append(a.ranges, af.versionRanges()...)
 			}
 		}
 		a.severity = osvSeverity(g.max, dbSeverity)
