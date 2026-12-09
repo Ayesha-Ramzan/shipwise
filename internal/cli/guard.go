@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -101,7 +102,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 	project := engine.Project{Root: cwd}
 	if fs.NArg() == 0 {
 		cfgs := g.discover(cwd)
-		if len(cfgs) == 0 {
+		if len(cfgs) == 0 && *format == "terminal" {
 			fmt.Fprintln(stdout, "No agent config found (.mcp.json, .cursor/mcp.json, ~/.claude.json, Claude Desktop). Pass a config file or a server/skill folder: shipwise guard <target>")
 			return ExitOK
 		}
@@ -146,7 +147,9 @@ func packageTarget(t string) bool {
 func (g *guardRun) discover(cwd string) []configFile {
 	var out []configFile
 	add := func(c configFile) {
-		if info, err := os.Stat(c.path); err == nil && !info.IsDir() {
+		// Only a missing config is left out. One that exists but cannot be reached (a folder
+		// without permission) is kept, so ParseConfig's error reports it as not_checked.
+		if info, err := os.Stat(c.path); !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
 			out = append(out, c)
 		}
 	}
@@ -195,16 +198,23 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 			})
 			continue
 		}
+		other := 0
 		if c.scope != "" {
 			kept := servers[:0]
 			for _, s := range servers {
 				if s.Scope == "" || samePath(s.Scope, c.scope) {
 					kept = append(kept, s)
+				} else {
+					other++
 				}
 			}
 			servers = kept
 		}
-		g.listed = append(g.listed, fmt.Sprintf("%s: %d MCP server(s)", c.display, len(servers)))
+		line := fmt.Sprintf("%s: %d MCP server(s)", c.display, len(servers))
+		if other > 0 {
+			line += fmt.Sprintf(" (%d more of other projects not checked; pass the file to check all)", other)
+		}
+		g.listed = append(g.listed, line)
 		if len(servers) == 0 {
 			continue
 		}
@@ -281,50 +291,53 @@ func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
 		return fmt.Sprintf("runs the %s package %s; package targets are planned", l.Ecosystem, l.Name)
 	}
 	name := strings.TrimSuffix(path.Base(strings.ReplaceAll(s.Command, `\`, "/")), ".exe")
-	var candidates []string
-	if interpreters[name] || strings.HasPrefix(name, "python3.") {
-		for _, a := range s.Args {
-			if !strings.HasPrefix(a, "-") {
-				candidates = append(candidates, a)
+	// Only the script itself counts: the first non-flag argument of an interpreter, or a command
+	// that is a script path. Later arguments are data (a database, a notes folder), and scanning
+	// their folder would read the user's files into the report.
+	script := ""
+	switch {
+	case interpreters[name] || strings.HasPrefix(name, "python3."):
+		for i, a := range s.Args {
+			if a == "-m" {
+				return "runs a Python module; its code location is unknown"
 			}
-		}
-	} else if strings.ContainsAny(s.Command, `/\`) {
-		candidates = []string{s.Command}
-	}
-	relative := false
-	for _, c := range candidates {
-		p := c
-		switch {
-		case strings.HasPrefix(p, "~/") && g.home != "":
-			p = filepath.Join(g.home, p[2:])
-		case !filepath.IsAbs(p):
-			if base == "" {
-				relative = true
+			if strings.HasPrefix(a, "-") || (i == 0 && a == "run" && (name == "deno" || name == "bun")) {
 				continue
 			}
-			p = filepath.Join(base, p)
+			script = a
+			break
 		}
-		info, err := os.Stat(p)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		dir := filepath.Dir(p)
-		if dir == filepath.Dir(dir) || (g.home != "" && samePath(dir, g.home)) {
-			return "its script is directly in " + g.short(dir) + "; check the server's own folder with shipwise guard <folder>"
-		}
-		display := g.short(dir)
-		if base != "" {
-			if rel, err := filepath.Rel(base, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				display = filepath.ToSlash(rel)
-			}
-		}
-		g.addFolder(dir, display)
-		return ""
+	case strings.ContainsAny(s.Command, `/\`):
+		script = s.Command
 	}
-	if relative {
-		return "its script path is relative and the agent's working directory is unknown"
+	if script == "" || !textExts[strings.ToLower(filepath.Ext(script))] {
+		return "could not locate its source code from the command (a binary or an unknown launcher)"
 	}
-	return "could not locate its code from the command"
+	p := script
+	switch {
+	case strings.HasPrefix(p, "~/") && g.home != "":
+		p = filepath.Join(g.home, p[2:])
+	case !filepath.IsAbs(p):
+		if base == "" {
+			return "its script path is relative and the agent's working directory is unknown"
+		}
+		p = filepath.Join(base, p)
+	}
+	if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+		return "its script " + g.short(p) + " was not found"
+	}
+	dir := filepath.Dir(p)
+	if dir == filepath.Dir(dir) || (g.home != "" && samePath(dir, g.home)) {
+		return "its script is directly in " + g.short(dir) + "; check the server's own folder with shipwise guard <folder>"
+	}
+	display := g.short(dir)
+	if base != "" {
+		if rel, err := filepath.Rel(base, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			display = filepath.ToSlash(rel)
+		}
+	}
+	g.addFolder(dir, display)
+	return ""
 }
 
 func (g *guardRun) addFolder(dir, display string) {
@@ -384,14 +397,15 @@ func result(tool string, findings []engine.Finding, notChecked []string, areas .
 	return r
 }
 
-// Source text the agent may read (tool names, descriptions, prompts) lives in the code. README
-// and other docs are for people and are not checked (they discuss attacks in plain words);
-// SKILL.md is checked by CheckSkills.
-var textExts = map[string]bool{".js": true, ".mjs": true, ".cjs": true, ".jsx": true, ".ts": true, ".mts": true, ".cts": true, ".tsx": true, ".py": true, ".go": true, ".json": true, ".yaml": true, ".yml": true}
+// Source text the agent may read (tool names, descriptions, prompts) lives in the code and in
+// the package/tool manifests. Data files (other JSON, YAML) are not checked: CheckText prints
+// what a base64 blob decodes to, and in a data file that is often a credential. README and other
+// docs are for people (they discuss attacks in plain words); SKILL.md is checked by CheckSkills.
+var textExts = map[string]bool{".js": true, ".mjs": true, ".cjs": true, ".jsx": true, ".ts": true, ".mts": true, ".cts": true, ".tsx": true, ".py": true, ".go": true}
+
+var textManifests = map[string]bool{"package.json": true, "server.json": true, "manifest.json": true}
 
 var textSkipDirs = map[string]bool{"node_modules": true, ".git": true, ".venv": true, "venv": true, "__pycache__": true}
-
-var textSkipFiles = map[string]bool{"package-lock.json": true, "npm-shrinkwrap.json": true}
 
 const (
 	maxTextFileBytes = 1 << 20
@@ -420,7 +434,7 @@ func checkSourceText(root string) (engine.Result, bool) {
 			}
 			return nil
 		}
-		if !textExts[strings.ToLower(filepath.Ext(p))] || textSkipFiles[d.Name()] {
+		if !textExts[strings.ToLower(filepath.Ext(p))] && !textManifests[d.Name()] {
 			return nil
 		}
 		if !d.Type().IsRegular() {

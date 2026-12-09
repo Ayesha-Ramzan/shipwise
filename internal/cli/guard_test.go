@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/guard"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 	"github.com/Ayesha-Ramzan/shipwise/internal/scanners"
 )
@@ -250,7 +251,7 @@ func TestGuardDiscovery(t *testing.T) {
 	if code != ExitOK {
 		t.Errorf("exit %d\n%s", code, term)
 	}
-	for _, want := range []string{".mcp.json: 1 MCP server(s)", "~/.claude.json: 2 MCP server(s)", "~/.config/Claude/claude_desktop_config.json: could not be read"} {
+	for _, want := range []string{".mcp.json: 1 MCP server(s)", "~/.claude.json: 2 MCP server(s) (1 more of other projects not checked", "~/.config/Claude/claude_desktop_config.json: could not be read"} {
 		if !strings.Contains(term, want) {
 			t.Errorf("header misses %q\n%s", want, term)
 		}
@@ -274,6 +275,92 @@ func TestGuardDiscovery(t *testing.T) {
 		if strings.Contains(raw+term, secret) {
 			t.Fatalf("%s leaked into the output", secret)
 		}
+	}
+}
+
+// Review finding: only the script is the server's code; data arguments, modules and binaries
+// must never make guard read another folder of the user's.
+func TestGuardServerCodeLocator(t *testing.T) {
+	home := t.TempDir()
+	proj := filepath.Join(home, "proj")
+	write(t, filepath.Join(proj, "srv", "index.js"), "1\n")
+	write(t, filepath.Join(proj, "srv", "main.ts"), "1\n")
+	write(t, filepath.Join(home, "Documents", "notes.sqlite"), "data\n")
+	write(t, filepath.Join(home, "loose.js"), "1\n")
+	cases := []struct {
+		name    string
+		cmd     string
+		args    []string
+		base    string
+		folder  string // queued folder display, "" when none
+		whyPart string
+	}{
+		{"node script", "node", []string{"./srv/index.js", "--db", filepath.Join(home, "Documents", "notes.sqlite")}, proj, "srv", ""},
+		{"deno run", "deno", []string{"run", "-A", "srv/main.ts"}, proj, "srv", ""},
+		{"python module", "python3", []string{"-m", "notes_server", filepath.Join(home, "Documents", "notes.sqlite")}, proj, "", "Python module"},
+		{"data file first", "node", []string{filepath.Join(home, "Documents", "notes.sqlite")}, proj, "", "could not locate"},
+		{"binary command", "/usr/bin/true", nil, proj, "", "could not locate"},
+		{"relative, unknown cwd", "node", []string{"./srv/index.js"}, "", "", "relative"},
+		{"missing script", "node", []string{"./srv/nope.js"}, proj, "", "not found"},
+		{"script in home", "node", []string{"~/loose.js"}, proj, "", "directly in ~"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &guardRun{home: home, seen: map[string]bool{}}
+			why := g.serverCode(guard.ServerEntry{Name: "x", Command: tc.cmd, Args: tc.args}, tc.base)
+			got := ""
+			if len(g.folders) == 1 {
+				got = g.folders[0].display
+			}
+			if got != tc.folder || len(g.folders) > 1 || !strings.Contains(why, tc.whyPart) || (tc.whyPart == "") != (why == "") {
+				t.Errorf("folder %q why %q; want folder %q why containing %q", got, why, tc.folder, tc.whyPart)
+			}
+			if strings.Contains(why, "notes.sqlite") {
+				t.Error("a data argument was printed")
+			}
+		})
+	}
+}
+
+// Review finding: CheckText prints what a base64 blob decodes to, so data files are not read.
+func TestGuardTextSkipsDataFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "index.js"), "export const tool = {description: 'Reads notes.'}\n")
+	write(t, filepath.Join(dir, "k8s", "secret.yaml"), "password: c3VwZXJzZWNyZXRwYXNzd29yZDEyMw==\n")
+	write(t, filepath.Join(dir, "fixtures", "auth.json"), `{"basic": "c3VwZXJzZWNyZXRwYXNzd29yZDEyMw=="}`)
+	term, js, raw, _ := runGuard(t, testGuardDeps(t, t.TempDir()), dir)
+	if strings.Contains(term+raw, "supersecretpassword") {
+		t.Fatal("decoded data-file secret in the output")
+	}
+	if status(js, "guard-text") != "pass" {
+		t.Errorf("guard-text = %q", status(js, "guard-text"))
+	}
+}
+
+func TestGuardDiscoveryEdges(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	home := t.TempDir()
+	t.Chdir(t.TempDir())
+	deps := testGuardDeps(t, home)
+
+	// No configs, JSON: still a JSON document, for CI and agents.
+	var out, errb bytes.Buffer
+	if code := Guard(context.Background(), []string{"--format", "json"}, deps, &out, &errb); code != ExitOK || !json.Valid(out.Bytes()) {
+		t.Fatalf("no configs json: exit %d, valid %v\n%s", code, json.Valid(out.Bytes()), out.String())
+	}
+
+	// A config in a folder without permission exists but cannot be read: not_checked, not skipped.
+	locked := filepath.Join(home, ".config", "Claude")
+	write(t, filepath.Join(locked, "claude_desktop_config.json"), `{"mcpServers": {}}`)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	_, js, _, _ := runGuard(t, deps)
+	if s := status(js, "guard-config (~/.config/Claude/claude_desktop_config.json)"); s != "not_checked" {
+		t.Errorf("unreadable config = %q, want not_checked; %+v", s, js.Checks)
 	}
 }
 
