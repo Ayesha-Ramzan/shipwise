@@ -13,7 +13,7 @@ Shipwise runs offline through its MCP server (`shipwise mcp`). Every check resul
 2. **Baseline.** Call `scan`. Keep the whole result: it is the "before" of the report (score per area, findings, `not_checked`).
 3. **OWASP view.** Call `security_checklist`. Note which items fail, pass and are `not_checked`.
 4. **Choose what to fix.** Start with critical and high findings. Ask the user before you change anything; list what you plan to fix.
-5. **Fix one finding at a time** with the `shipwise-fix` skill. A fix stays only if build, tests and a re-scan pass; otherwise revert it and mark it `not fixed`.
+5. **Fix one finding at a time** with the `shipwise-fix` skill: prove the patch with `verify_fix`, and apply it only when it is proven and the user agrees; otherwise mark it `not fixed`.
 6. **Re-scan.** Call `scan` again: this is the "after".
 7. **Report** in exactly this shape:
 
@@ -41,5 +41,5 @@ Shipwise runs offline through its MCP server (`shipwise mcp`). Every check resul
 
 - Never say the project is "100% secure", "secure" or "unhackable". The score is the share of known checks passing, nothing more.
 - Always list `not_checked` items and what was not verified. Do not hide them to make the report look better.
-- Never keep a fix you could not verify. Use `verify_fix` when the server offers it; until then run the project's build and tests yourself and re-scan.
+- Never keep a fix you could not verify. Prove each one with `verify_fix` (`keep:false`) and apply it only after the user agrees; see `shipwise-fix`.
 - User code stays on this machine: do not paste it into other services.

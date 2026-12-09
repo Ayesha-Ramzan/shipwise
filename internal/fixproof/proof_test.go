@@ -84,3 +84,25 @@ func TestProvePanicRestores(t *testing.T) {
 		t.Fatal("journal left after panic restore")
 	}
 }
+
+// Trial proves a change and then restores it exactly, even when proven (MCP verify_fix keep:false).
+func TestProveTrialRestoresProvenChange(t *testing.T) {
+	root := goRepo(t)
+	before := treeState(t, root)
+	jdir := t.TempDir()
+	opts := ProveOptions{Apply: ApplyOptions{JournalDir: jdir}, Verify: Options{Scanners: []engine.Scanner{scanStub{}}}, Trial: true}
+	proof, err := Prove(context.Background(), engine.Project{Root: root}, calcPatch("func Add(a, b int) int { return b + a }\n"), nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proof.Outcome.Proven || proof.Kept {
+		t.Fatalf("Proven = %v, Kept = %v; want proven and not kept (reasons %q)", proof.Outcome.Proven, proof.Kept, proof.Outcome.Reasons)
+	}
+	if len(proof.Changed) != 1 || proof.Changed[0] != "calc/calc.go" {
+		t.Fatalf("Changed = %v", proof.Changed)
+	}
+	assertSameTree(t, root, before)
+	if Pending(root, jdir) {
+		t.Fatal("journal left after a trial")
+	}
+}

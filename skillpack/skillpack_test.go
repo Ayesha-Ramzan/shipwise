@@ -8,9 +8,11 @@ import (
 
 var frontmatter = regexp.MustCompile(`(?s)\A---\nname: ([a-z-]+)\ndescription: [^\n]+\n---\n`)
 
-// Tools the skills may call: the MCP server's tools, plus verify_fix, which they must only use
-// "when the server offers it".
+// Tools the skills may call: the MCP server's tools.
 var knownTools = []string{"detect_stack", "scan", "security_checklist", "explain_finding", "verify_fix"}
+
+// Tool arguments the skills may name in backticks.
+var knownArgs = []string{"finding_id", "finding_ids"}
 
 func TestSkills(t *testing.T) {
 	want := []string{"shipwise-audit", "shipwise-fix", "shipwise-predeploy", "shipwise-review"}
@@ -31,12 +33,17 @@ func TestSkills(t *testing.T) {
 			t.Errorf("%s: must say not_checked is never a pass", s.Name)
 		}
 		for _, call := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(body, -1) {
-			if strings.Contains(call[1], "_") && !strings.HasPrefix(call[1], "not_") && !contains(knownTools, call[1]) {
+			if strings.Contains(call[1], "_") && !strings.HasPrefix(call[1], "not_") && !contains(knownTools, call[1]) && !contains(knownArgs, call[1]) {
 				t.Errorf("%s: names unknown tool %q", s.Name, call[1])
 			}
 		}
-		if strings.Contains(body, "verify_fix") && !strings.Contains(body, "when the server offers it") {
-			t.Errorf("%s: verify_fix does not exist yet; skills may use it only when offered", s.Name)
+		// verify_fix writes to the user's files: a skill that calls it must default to keep:false
+		// and never use keep:true without the user's request.
+		if strings.Contains(body, "`verify_fix`") && !strings.Contains(body, "keep:false") {
+			t.Errorf("%s: verify_fix must be called with keep:false", s.Name)
+		}
+		if strings.Contains(body, "keep:true") && !strings.Contains(body, "unless the user asked") && !strings.Contains(body, "if the user asked") {
+			t.Errorf("%s: keep:true only when the user asked", s.Name)
 		}
 		for _, l := range strings.Split(body, "\n") {
 			low := strings.ToLower(l)
@@ -58,7 +65,7 @@ func TestAuditReportFormat(t *testing.T) {
 
 func TestRules(t *testing.T) {
 	r := Rules()
-	for _, s := range []string{"scan", "not_checked", "100% secure", "revert"} {
+	for _, s := range []string{"scan", "not_checked", "100% secure", "verify_fix", "keep:false"} {
 		if !strings.Contains(r, s) {
 			t.Errorf("rules lack %q", s)
 		}

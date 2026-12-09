@@ -141,7 +141,8 @@ func TestToolsList(t *testing.T) {
 	var names []string
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+		// verify_fix writes (temporarily); TestVerifyFixAnnotations checks it is marked destructive.
+		if tool.Name != "verify_fix" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
 			t.Errorf("%s is not annotated read-only", tool.Name)
 		}
 		if tool.InputSchema == nil || tool.OutputSchema == nil {
@@ -156,7 +157,7 @@ func TestToolsList(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"detect_stack", "explain_finding", "scan", "security_checklist"}; !slices.Equal(names, want) {
+	if want := []string{"detect_stack", "explain_finding", "scan", "security_checklist", "verify_fix"}; !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
 }

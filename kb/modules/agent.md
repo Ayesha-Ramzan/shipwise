@@ -12,6 +12,8 @@ updated: 2026-12-09
 - `internal/mcp/paths.go` — `Roots` allow-list: `Resolve(path)` → real (symlink-free) directory inside a root, else error.
 - `internal/mcp/checklist.go` — OWASP Top 10 2021 mapping (`buildChecklist`) and the `coverage` table (which tool can make an item pass).
 - `internal/mcp/explain.go` — `explain_finding` result: finding + ±5-line excerpt, confined to the project.
+- `internal/mcp/verify.go` — `verify_fix`: input checks → pending-journal refusal → fresh baseline scan → `fixproof.Prove` (`Trial` unless keep) → verdict + score before → after.
+- `internal/mcp/verify_test.go` — verify_fix on temp git repos with a Go module: keep/restore, failing tests, build error, no tests, refusals, cancel, annotations.
 - `internal/mcp/server_test.go` — in-memory client↔server tests for every tool, path guard, timeout, cancel, usage.
 - `internal/initcmd/initcmd.go` — `Main`/`Run`: `shipwise init [--agent list|all] [--dir p] [--dry-run] [--yes]`; detect → plan → diff → confirm → apply.
 - `internal/initcmd/targets.go` — the `agents` table (paths per agent), detection, `planner` (stacks edits to a shared file, resolves symlinks).
@@ -23,7 +25,7 @@ updated: 2026-12-09
 - CLI wiring: `case "mcp"` and `case "init"` in `internal/cli/cli.go` (core-owned; granted for #14 and #16).
 
 ## Public interfaces
-MCP tools (all read-only, annotated `readOnlyHint`; JSON in, structured JSON out):
+MCP tools (JSON in, structured JSON out). All are read-only (`readOnlyHint`) except `verify_fix`, which writes temporarily (`destructiveHint:true`, so hosts ask the user):
 
 | Tool | Input | Output |
 |---|---|---|
@@ -31,6 +33,7 @@ MCP tools (all read-only, annotated `readOnlyHint`; JSON in, structured JSON out
 | `scan` | `{path?, categories?: [security, secret, dependency, bug, complexity, config, test, deploy]}` | `report.Report` (the `scan --format json` document, schema v1) |
 | `security_checklist` | `{path?}` | `{project, edition, note, items: [{id, name, status, checked_by[], findings[], reason?}], summary}` |
 | `explain_finding` | `{path?, finding_id}` | `{finding, excerpt: [{number, text}], excerpt_note?}` |
+| `verify_fix` | `{path?, patch, finding_ids?, keep? (false), mode?: default\|quick\|deep, timeout? ("10m", max 30m)}` | `{verdict, proven, kept, restored, proof: fixproof.Proof (scan.results emptied), score: report.Score with before}` |
 
 `path` defaults to the server's working directory; relative paths resolve against the first root.
 
@@ -70,3 +73,9 @@ go test -race ./...
 - A symlinked rules file (e.g. `CLAUDE.md -> AGENTS.md`) is edited at its target; writing through rename would replace the link.
 - `apply` re-reads each file and refuses if it changed after the diff was shown.
 - Windsurf docs moved to Devin Desktop (`.devin/` paths); re-check the windsurf row when Devin drops the legacy paths.
+- verify_fix `keep:false` uses `fixproof.ProveOptions.Trial` (added in #32): even a proven patch is restored byte-for-byte (content, mode, mtime). `keep:true` = `Prove`'s normal keep-if-proven.
+- verify_fix never passes `AllowDirty`: a dirty target or a non-git project is refused before writing. fixproof's ErrDirty text suggests `--allow-dirty`; `refused()` cuts that off, because MCP has no such option.
+- A pending journal is refused with the `shipwise fix --recover` hint; the tool never recovers or deletes a journal. `Config.JournalDir` must stay "" in production so `--recover` finds the same journal.
+- Error order after `Prove` mirrors `internal/cli/fix.go`: `ErrRestoreFailed` first (Changed may be empty), then "empty Changed = refused", then `ErrJournalLeft` (kept; verdict warns that `--recover` would undo it).
+- verify_fix always scans fresh for the baseline (the cache may predate edits) and drops the cache entry afterwards, since the tree may have changed.
+- One verify_fix per project at a time (`server.verifying`). While one runs, verify_fix, scan, security_checklist and explain_finding on that root are refused, because the files are temporarily patched. `server.gen` changes at each verify start and end, so a scan that overlapped one is refused and not cached. The guard is checked before `fixproof.Pending`; a journal found after that is not ours, and may be a `shipwise fix` running in a terminal, so the advice says "--recover only if no fix is running".

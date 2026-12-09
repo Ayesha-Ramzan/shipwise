@@ -14,6 +14,10 @@ var verifyHook func()
 type ProveOptions struct {
 	Apply  ApplyOptions
 	Verify Options
+	// Trial restores the files after verification even when the outcome is proven: the caller
+	// wants only the proof (MCP verify_fix with keep:false), and applies the change itself after
+	// the user agrees. Kept is then always false; Outcome.Proven still carries the verdict.
+	Trial bool
 }
 
 // Proof is the result of Prove.
@@ -48,7 +52,7 @@ func Prove(ctx context.Context, p engine.Project, patch []byte, baseline []engin
 		verifyHook()
 	}
 	proof.Outcome = VerifyWith(ctx, p, proof.Changed, baseline, opts.Verify)
-	if proof.Outcome.Proven {
+	if proof.Outcome.Proven && !opts.Trial {
 		proof.Kept = true
 		// Commit's error wraps ErrJournalLeft: the fix stays, but --recover would undo it.
 		return proof, u.Commit()

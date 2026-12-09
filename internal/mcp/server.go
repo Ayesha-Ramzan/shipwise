@@ -28,6 +28,9 @@ type Config struct {
 	Scanners []engine.Scanner
 	Timeout  time.Duration // per scanner; zero means engine.DefaultTimeout
 	Version  string
+	// JournalDir is fixproof's crash journal directory for verify_fix; "" means the user cache dir,
+	// the same one `shipwise fix --recover` reads.
+	JournalDir string
 }
 
 type server struct {
@@ -35,6 +38,10 @@ type server struct {
 
 	mu    sync.Mutex
 	cache map[string]report.Report // last full scan per resolved project root
+	// verifying marks roots where verify_fix has (or may have) a patch applied. gen counts the
+	// starts and ends of those runs, so a scan that overlapped one is detected and not cached.
+	verifying map[string]bool
+	gen       map[string]int
 }
 
 // Categories a scan can be limited to, in the order shown to agents.
@@ -65,7 +72,7 @@ func New(cfg Config) *sdk.Server {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = engine.DefaultTimeout
 	}
-	s := &server{cfg: cfg, cache: map[string]report.Report{}}
+	s := &server{cfg: cfg, cache: map[string]report.Report{}, verifying: map[string]bool{}, gen: map[string]int{}}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "shipwise", Title: "Shipwise", Version: cfg.Version}, &sdk.ServerOptions{
 		Instructions: "Shipwise scans the user's project for security problems and bugs, offline. " +
 			"Every result separates pass, fail and not_checked: not_checked means a check did not run and is never a pass. " +
@@ -108,6 +115,8 @@ func New(cfg Config) *sdk.Server {
 			"Read-only: it does not change any file.",
 		Annotations: readOnly("Explain a finding"),
 	}, s.explain)
+
+	s.addVerifyFix(srv)
 	return srv
 }
 
@@ -133,6 +142,10 @@ func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) 
 	if err != nil {
 		return nil, report.Report{}, err
 	}
+	gen, err := s.scanStart(root)
+	if err != nil {
+		return nil, report.Report{}, err
+	}
 	project := detect.Detect(root)
 	results := engine.RunWithTimeout(ctx, project, s.cfg.Scanners, s.cfg.Timeout)
 	if err := ctx.Err(); err != nil {
@@ -141,8 +154,16 @@ func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) 
 	}
 	full := report.Build(project, results, engine.Score(results), report.Options{})
 	s.mu.Lock()
-	s.cache[root] = full
+	overlapped := s.gen[root] != gen
+	if !overlapped {
+		s.cache[root] = full
+	}
 	s.mu.Unlock()
+	if overlapped {
+		// verify_fix patched files while this scan read them: the results may describe a tree
+		// that never existed for the user.
+		return nil, report.Report{}, errors.New("verify_fix changed this project's files while the scan ran; scan again")
+	}
 	if len(want) == 0 {
 		return nil, full, nil
 	}
@@ -173,11 +194,25 @@ func (s *server) explain(ctx context.Context, req *sdk.CallToolRequest, in Expla
 	return nil, explainFinding(rep.Project.Root, rep.Findings[i]), nil
 }
 
+// scanStart refuses while verify_fix has files patched, and returns the generation to compare
+// with when the scan ends.
+func (s *server) scanStart(root string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verifying[root] {
+		return 0, errors.New("verify_fix is testing a patch in this project right now, so its files are temporarily changed; scan again when it finishes")
+	}
+	return s.gen[root], nil
+}
+
 // lastScan returns the cached full scan of a project, running one first if there is none.
 func (s *server) lastScan(ctx context.Context, req *sdk.CallToolRequest, path string) (report.Report, error) {
 	root, err := s.cfg.Roots.Resolve(path)
 	if err != nil {
 		return report.Report{}, err
+	}
+	if _, err := s.scanStart(root); err != nil {
+		return report.Report{}, err // the cached scan is fine, but excerpts would show the patched files
 	}
 	s.mu.Lock()
 	rep, ok := s.cache[root]
