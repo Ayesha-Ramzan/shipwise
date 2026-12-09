@@ -120,7 +120,7 @@ func TestFix(t *testing.T) {
 			name: "unknown finding", body: "func Add(a, b int) int { return b + a }\n",
 			args: []string{"--yes", "--finding", "nope"}, code: ExitUsage, inStderr: "not in the current scan",
 		},
-		{name: "finding without patch", args: []string{"--finding", "stub|calc"}, code: ExitUsage, inStderr: "no automatic fix is known"},
+		{name: "finding without patch", args: []string{"--finding", "stub|calc"}, code: ExitUsage, inStderr: "knows no automatic fix"},
 		{name: "nothing to do", code: ExitUsage, inStderr: "nothing to do"},
 		{name: "quick and deep", args: []string{"--quick", "--deep"}, code: ExitUsage, inStderr: "cannot be combined"},
 	}
