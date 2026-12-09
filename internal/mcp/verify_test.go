@@ -14,6 +14,7 @@ import (
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 	"github.com/Ayesha-Ramzan/shipwise/internal/fixproof"
+	"github.com/Ayesha-Ramzan/shipwise/internal/report"
 )
 
 const (
@@ -340,6 +341,24 @@ func TestVerifyFixCancelRestores(t *testing.T) {
 	if read(t, filepath.Join(root, "calc", "calc.go")) == calcSrc {
 		t.Fatal("patch was not applied during verification")
 	}
+	// While the patch is applied, other calls on this project are refused instead of reading the
+	// patched tree or mistaking the live journal for an interrupted fix.
+	busy := []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"verify_fix", map[string]any{"patch": goodPatch}, "another verify_fix is running"},
+		{"scan", nil, "temporarily changed"},
+		{"security_checklist", nil, "temporarily changed"},
+		{"explain_finding", map[string]any{"finding_id": markerID}, "temporarily changed"},
+	}
+	for _, b := range busy {
+		var out map[string]any
+		if msg := call(t, cs, b.tool, b.args, &out); !strings.Contains(msg, b.want) {
+			t.Errorf("%s during verify_fix: %q, want %q", b.tool, msg, b.want)
+		}
+	}
 	cancel()
 	if err := <-done; err == nil {
 		t.Fatal("cancelled call returned no error")
@@ -352,6 +371,35 @@ func TestVerifyFixCancelRestores(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	sameTree(t, root, before)
+}
+
+// overlapper starts and ends a verify_fix run in the middle of its own scan.
+type overlapper struct{ s *server }
+
+func (o overlapper) Name() string                { return "overlap" }
+func (o overlapper) Applies(engine.Project) bool { return true }
+func (o overlapper) Scan(_ context.Context, p engine.Project) engine.Result {
+	if err := o.s.verifyStart(p.Root); err != nil {
+		panic(err)
+	}
+	o.s.verifyEnd(p.Root)
+	return engine.Result{Tool: "overlap", Status: engine.StatusPass}
+}
+
+// A scan that overlapped a verify_fix run is refused and not cached.
+func TestScanOverlappingVerifyNotCached(t *testing.T) {
+	roots, err := NewRoots([]string{t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{cache: map[string]report.Report{}, verifying: map[string]bool{}, gen: map[string]int{}}
+	s.cfg = Config{Roots: roots, Scanners: []engine.Scanner{overlapper{s}}, Timeout: time.Minute}
+	if _, _, err := s.scan(context.Background(), nil, ScanArgs{}); err == nil || !strings.Contains(err.Error(), "scan again") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(s.cache) != 0 {
+		t.Fatal("overlapping scan was cached")
+	}
 }
 
 func TestVerifyFixAnnotations(t *testing.T) {

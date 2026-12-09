@@ -88,9 +88,17 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	if err != nil {
 		return nil, none, err
 	}
+	// One verify_fix per project at a time: a second one would see the first one's journal as an
+	// "interrupted fix" and its baseline scan would read the patched tree.
+	if err := s.verifyStart(root); err != nil {
+		return nil, none, err
+	}
+	defer s.verifyEnd(root)
+
+	// Checked inside the guard, so the journal is not this server's own. It may belong to a
+	// `shipwise fix` running in a terminal right now: --recover then would undo that fix.
 	if fixproof.Pending(root, s.cfg.JournalDir) {
-		return nil, none, fmt.Errorf("an earlier fix in %s was interrupted before it finished; nothing was written. "+
-			"Ask the user to run `shipwise fix --recover` in that directory first", root)
+		return nil, none, fmt.Errorf("nothing was written: %s", pendingAdvice(root))
 	}
 
 	// Baseline: a fresh scan, so "fixed" and "new" compare against the tree as it is right now.
@@ -100,9 +108,6 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 		return nil, none, fmt.Errorf("cancelled before anything was written: %w", err)
 	}
 	beforeCard := engine.Score(before)
-	s.mu.Lock()
-	s.cache[root] = report.Build(project, before, beforeCard, report.Options{})
-	s.mu.Unlock()
 	var baseline []engine.Finding
 	for _, r := range before {
 		baseline = append(baseline, r.Findings...)
@@ -120,10 +125,6 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 		Trial:  !in.Keep,
 	}
 	proof, err := fixproof.Prove(ctx, project, patch, baseline, opts)
-	// The tree may have changed (kept fix, or a failed restore): the cached scan is stale now.
-	s.mu.Lock()
-	delete(s.cache, root)
-	s.mu.Unlock()
 
 	// Checked first: Apply's own mid-write restore can fail with an empty Changed.
 	if errors.Is(err, fixproof.ErrRestoreFailed) {
@@ -148,6 +149,26 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	return nil, res, nil
 }
 
+func (s *server) verifyStart(root string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verifying[root] {
+		return errors.New("another verify_fix is running on this project; nothing was written. Wait for it to finish, then call again")
+	}
+	s.verifying[root] = true
+	s.gen[root]++
+	return nil
+}
+
+// verifyEnd also drops the cached scan: a kept fix (or a failed restore) changed the tree.
+func (s *server) verifyEnd(root string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.verifying, root)
+	delete(s.cache, root)
+	s.gen[root]++
+}
+
 // refused explains an error from before anything was written.
 func refused(err error) error {
 	switch {
@@ -157,7 +178,7 @@ func refused(err error) error {
 		return fmt.Errorf("refused, nothing was written: %s. verify_fix only changes files that are committed in git; "+
 			"ask the user to commit or stash their changes first", detail)
 	case errors.Is(err, fixproof.ErrPending):
-		return fmt.Errorf("refused, nothing was written: an earlier fix was interrupted; ask the user to run `shipwise fix --recover`")
+		return fmt.Errorf("refused, nothing was written: %s", pendingAdvice(""))
 	}
 	return fmt.Errorf("refused, nothing was written: %w", err)
 }
@@ -177,6 +198,15 @@ func verdict(r VerifyFixResult, err error) string {
 		reason = strings.Join(r.Proof.Outcome.Reasons, "; ")
 	}
 	return "not proven: " + reason + "; the user's files are unchanged"
+}
+
+func pendingAdvice(root string) string {
+	where := "this project"
+	if root != "" {
+		where = root
+	}
+	return "another fix of " + where + " is in progress (`shipwise fix` running in a terminal) or was interrupted. " +
+		"Ask the user: if no `shipwise fix` is running, they run `shipwise fix --recover` in that directory to restore the files first"
 }
 
 func parseMode(m string) (fixproof.Mode, error) {
