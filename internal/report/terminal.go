@@ -162,6 +162,9 @@ func (t *tw) findings(r Report) {
 			t.line("     Where:    %s  %s", f.Location, t.paint(ansiDim, "("+f.Tool+" "+f.RuleID+")"))
 			t.line("     Risk:     %s", orMissing(f.Risk, "not described by the tool"))
 			t.line("     Solution: %s", orMissing(f.Solution, "not described by the tool"))
+			if f.Remedy != nil {
+				t.line("     Auto-fix: shipwise fix --finding %s%s", shellQuote(f.ID), remedySummary(f.Remedy))
+			}
 		}
 	}
 }
@@ -177,6 +180,21 @@ func (t *tw) notChecked(r Report) {
 	for _, s := range r.NotChecked {
 		t.line("  - %s: %s", s.Tool, s.Reason)
 	}
+}
+
+// shellQuote makes the id safe to paste into a POSIX shell: real ids contain "|" (a pipe) and
+// "@", so an unquoted id would run a different command.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// remedySummary is the short "(upgrade pkg from → to)" note after the command; empty for a kind
+// the report does not know, so it never guesses what an unknown remedy does.
+func remedySummary(r *engine.Remedy) string {
+	if r.Kind != engine.RemedyUpgrade {
+		return ""
+	}
+	return fmt.Sprintf("  (upgrade %s %s → %s)", r.Package, r.From, r.To)
 }
 
 func pad(s string, n int) string {

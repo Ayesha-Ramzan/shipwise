@@ -96,6 +96,9 @@ type Finding struct {
 	Location engine.Location `json:"location"`
 	CWE      []string        `json:"cwe,omitempty"`
 	OWASP    []string        `json:"owasp,omitempty"`
+	// Remedy is set when `shipwise fix --finding <id>` can try the fix automatically. Absent, not
+	// null, otherwise, so agents can test for the key.
+	Remedy *engine.Remedy `json:"remedy,omitempty"`
 
 	sev engine.Severity
 }
@@ -155,7 +158,7 @@ func Build(p engine.Project, results []engine.Result, card engine.Scorecard, opt
 		r.Findings = append(r.Findings, Finding{
 			ID: f.ID, Tool: f.Tool, RuleID: f.RuleID, Title: f.Title, Risk: f.Risk, Solution: f.Solution,
 			Severity: f.Severity.String(), Category: f.Category, Location: f.Location, CWE: f.CWE, OWASP: f.OWASP,
-			sev: f.Severity,
+			Remedy: f.Remedy, sev: f.Severity,
 		})
 	}
 
