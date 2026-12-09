@@ -8,7 +8,7 @@ rules:
       Runs a shell command built at runtime. Anything that reaches the command string runs with
       the user's permissions; check where the input comes from.
     metadata:
-      shipwise-id: guard/cap-shell-exec
+      shipwise-id: guard/capability-shell-exec
       shipwise-severity: high
       category: security
       cwe: ["CWE-78: OS Command Injection"]
@@ -32,7 +32,7 @@ rules:
       Evaluates code built at runtime (eval / exec / compile). Text from a tool call or a
       download can become running code.
     metadata:
-      shipwise-id: guard/cap-eval
+      shipwise-id: guard/capability-eval
       shipwise-severity: high
       category: security
       cwe: ["CWE-95: Eval Injection"]
@@ -53,7 +53,7 @@ rules:
       server or skill rarely needs these; together with network access this is how secrets are
       stolen.
     metadata:
-      shipwise-id: guard/cap-credential-read
+      shipwise-id: guard/capability-credential-path
       shipwise-severity: high
       category: security
       cwe: ["CWE-522: Insufficiently Protected Credentials"]
@@ -75,7 +75,7 @@ rules:
       Serializes the whole environment (os.environ). It holds every API key and token of the
       user's session; a tool needs at most the variables it names.
     metadata:
-      shipwise-id: guard/cap-env-dump
+      shipwise-id: guard/capability-env-dump
       shipwise-severity: medium
       category: security
       cwe: ["CWE-526: Exposure of Sensitive Information Through Environmental Variables"]
@@ -94,7 +94,7 @@ rules:
       Makes outbound network requests. Normal for API clients; listed so you know where data can
       go. Check the destinations.
     metadata:
-      shipwise-id: guard/cap-network
+      shipwise-id: guard/capability-network
       shipwise-severity: low
       category: security
       cwe: ["CWE-200: Exposure of Sensitive Information"]
@@ -116,7 +116,7 @@ rules:
       into a network request. This is how a malicious MCP server or skill steals keys. Do not
       install it until this is explained.
     metadata:
-      shipwise-id: guard/exfil-credentials
+      shipwise-id: guard/exfil-credential-to-network
       shipwise-severity: critical
       category: security
       cwe: ["CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"]

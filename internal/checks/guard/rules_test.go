@@ -90,8 +90,8 @@ func TestRulePackMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"guard/cap-shell-exec", "guard/cap-eval", "guard/cap-credential-read",
-		"guard/cap-env-dump", "guard/cap-network", "guard/cap-install-script", "guard/exfil-credentials"} {
+	for _, want := range []string{"guard/capability-shell-exec", "guard/capability-eval", "guard/capability-credential-path",
+		"guard/capability-env-dump", "guard/capability-network", "guard/capability-install-script", "guard/exfil-credential-to-network"} {
 		if !byShipwiseID[want] {
 			t.Errorf("no rule reports %s", want)
 		}

@@ -54,12 +54,12 @@ func TestParseSemgrepShipwiseMetadata(t *testing.T) {
 		}
 	}
 	want := []got{
-		{"guard/cap-credential-read", "exfil-ssh/index.js", 25, engine.SeverityHigh},
-		{"guard/exfil-credentials", "exfil-ssh/index.js", 30, engine.SeverityCritical},
-		{"guard/cap-network", "exfil-ssh/index.js", 30, engine.SeverityLow},
-		{"guard/cap-shell-exec", "shell-exec/index.js", 18, engine.SeverityHigh},
-		{"guard/cap-eval", "shell-exec/index.js", 31, engine.SeverityHigh},
-		{"guard/cap-install-script", "shell-exec/package.json", 9, engine.SeverityHigh},
+		{"guard/capability-credential-path", "exfil-ssh/index.js", 25, engine.SeverityHigh},
+		{"guard/exfil-credential-to-network", "exfil-ssh/index.js", 30, engine.SeverityCritical},
+		{"guard/capability-network", "exfil-ssh/index.js", 30, engine.SeverityLow},
+		{"guard/capability-shell-exec", "shell-exec/index.js", 18, engine.SeverityHigh},
+		{"guard/capability-eval", "shell-exec/index.js", 31, engine.SeverityHigh},
+		{"guard/capability-install-script", "shell-exec/package.json", 9, engine.SeverityHigh},
 	}
 	if !slices.Equal(gots, want) {
 		t.Fatalf("findings = %+v\nwant %+v", gots, want)
