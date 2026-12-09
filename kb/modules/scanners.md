@@ -24,13 +24,18 @@ updated: 2026-12-09
 - `internal/scanners/guard_semgrep.go` — `NewGuardSemgrep()` ("guard-semgrep"): the Guard rule pack on explicitly listed JS/TS/Python/Go/package.json files (not registered for `scan`; core's `shipwise guard` runs it).
 - `internal/checks/guard/poison.go` — `CheckText(loc, kind, text)`: tool-poisoning phrases, invisible Unicode (tags, variation selectors, zero-width, bidi), encoded blobs → `guard/poison-*`, `guard/unicode-*` findings (tool `shipwise-guard`).
 - `internal/checks/guard/skill.go` — `CheckSkills(root)` / `CheckSkillFile`: SKILL.md frontmatter + body through `CheckText`, with line numbers.
+- `internal/checks/guard/config.go` — `ParseConfig(path, display)` → `[]ServerEntry` from `.mcp.json`, `.cursor/mcp.json`, `claude_desktop_config.json`, `~/.claude.json` (+ `projects.<path>.mcpServers`); line of every key/args element (`ServerEntry.Line/At`).
+- `internal/checks/guard/supply.go` — `ParseLaunch` (npx/bunx/pnpm dlx/npm exec, uvx/uv tool run/pipx run, docker run), `CheckServerConfig(s)` (unpinned launch, typosquat, + hygiene below).
+- `internal/checks/guard/hygiene.go` — plaintext secrets (masked), broad filesystem roots, `CheckToolShadowing(servers, tools)`.
+- `internal/checks/guard/registry.go` — `CheckPackageAge(ctx, s, RegistryOptions)`: online opt-in only; offline → `not_checked`.
+- `internal/scanners/guard_osv.go` — `NewGuardOSV()` ("guard-osv"): OSV on a server folder, rule `guard/supply-vulnerable-dependency`.
 - `internal/checks/guard/rules.go` + `rules/*.yaml` — embedded Guard Semgrep pack (`Rules()`, `WriteRules(dir)`); annotated `semgrep --test` targets in `internal/checks/guard/testdata/rules/`.
 - `internal/scanners/testdata/` — recorded/schema-based tool outputs; see its README for the source of each file.
 
 ## Public interfaces
 - `toolchain.Ensure(ctx, tool) (path, error)`; errors wrap `ErrUnknownTool`, `ErrUnsupportedPlatform`, `ErrNoVerifiedBuild`, `ErrDownload`, `ErrTooLarge`, `ErrChecksumMismatch`, `ErrBinaryNotInArchive`.
 - `scanners.New{Gitleaks,OSV,Semgrep,Biome,Ruff}()` implement `engine.Scanner`; `scanners.All()` lists them; all are registered in `init()`.
-- Guard: `guard.CheckText`, `guard.CheckSkills` → `SkillResult{Files, Findings, NotChecked}`, `guard.Rules`/`WriteRules`, `scanners.NewGuardSemgrep()`. Rule IDs: `guard/poison-{instruction,tool-shadowing,sensitive-file,encoded-blob,encoded-instruction}`, `guard/unicode-{tag,variation-selector,zero-width,bidi,hidden-instruction}`, `guard/cap-{shell-exec,eval,credential-read,env-dump,network,install-script}`, `guard/exfil-credentials`.
+- Guard: `guard.CheckText`, `guard.CheckSkills` → `SkillResult{Files, Findings, NotChecked}`, `guard.Rules`/`WriteRules`, `scanners.NewGuardSemgrep()`. Rule IDs: `guard/poison-{instruction,tool-shadowing,sensitive-file,encoded-blob,encoded-instruction}`, `guard/unicode-{tag,variation-selector,zero-width,bidi,hidden-instruction}`, `guard/cap-{shell-exec,eval,credential-read,env-dump,network,install-script}`, `guard/exfil-credentials`, `guard/supply-{unpinned-launch,typosquat,new-package,package-not-found,vulnerable-dependency}`, `guard/config-{plaintext-secret,broad-fs-root,tool-shadowing}`. Config API: `ParseConfig`, `ParseLaunch`, `CheckServerConfig`, `CheckToolShadowing`, `CheckPackageAge` → `AgeResult{Applicable, Status, Reason, Findings}`, `scanners.NewGuardOSV()`.
 - Result areas: gitleaks → secret, osv → dependency, semgrep → security, biome/ruff → bug (their security findings add the security area through the finding category).
 
 ## Verify
@@ -66,4 +71,7 @@ semgrep --test --metrics=off --config internal/checks/guard/rules/ internal/chec
 - The Write tool turns `​`-style escapes in Go source into the literal characters; check guard files with `perl -CSD -ne 'print if /[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{FEFF}\x{E0000}-\x{E01EF}]/'`.
 - Guard semgrep: give it files, not a folder: for a folder it applies its default ignores (tests/, *.min.js), where a package could hide code. `--x-ignore-semgrepignore-files` would do it but is internal/unstable. Semgrep 1.188 reports no error for unparsable files; trust `paths.scanned` instead.
 - Semgrep rule gotchas: `metavariable-regex` is anchored at the start (use a leading `.*?`); in Python patterns the `"=~/…/"` regex sits in a Python string, so `\\` collapses — use `/` only. `$X = require("m")` pattern-inside also covers aliased ES imports, but `import { exec } from "m"` needs its own form.
+- Guard config checks: a launch counts as pinned only with an exact version (`@1.2.3`, `==1.2.3`), a full 40-hex commit for git specs, or a docker tag other than `latest`/a digest. Local paths are not launches. Typosquat: exact popular names never fire; homoglyph/separator look-alikes are high, small edit distance medium (forks exist); names under 4 characters get no distance check. Keep `popularServers` short and real.
+- Secrets in configs are never printed: `mask()` shows at most 4 characters and the length. `${VAR}`, `$VAR`, `%VAR%`, `{env:VAR}`, `op://…` and placeholders ("your-api-key-here", `<secret>`) are references, not secrets.
+- `CheckPackageAge` sends the package name to npm/PyPI: only with `RegistryOptions.Online`; offline it must stay `not_checked`, never `pass`.
 - Claude Code's worktree guard misreads `gitleaks` (contains "git") in compound commands and the osv `source` subcommand as the shell builtin; see issue #4.
