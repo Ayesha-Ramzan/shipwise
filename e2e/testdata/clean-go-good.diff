@@ -1,0 +1,10 @@
+--- a/main.go
++++ b/main.go
+@@ -6,6 +6,7 @@
+ 	"os"
+ )
+
++// greeting returns the greeting for name, or for "world" when name is empty.
+ func greeting(name string) string {
+ 	if name == "" {
+ 		name = "world"
