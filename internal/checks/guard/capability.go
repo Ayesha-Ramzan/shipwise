@@ -615,7 +615,7 @@ func pyImportList(toks []tok, i int, b *budget) []importEntry {
 	}
 	for ; i < len(toks) && b.spend(); i++ {
 		t := toks[i]
-		if paren && t.punct(")") || !paren && t.line != line {
+		if paren && t.punct(")") || !paren && t.line != line || t.ident("import") || t.ident("from") {
 			break
 		}
 		if t.kind != tIdent {
