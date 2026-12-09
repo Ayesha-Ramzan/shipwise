@@ -12,7 +12,7 @@ rules:
     paths:
       include: ["package.json", "**/package.json"]
     metadata:
-      shipwise-id: guard/cap-install-script
+      shipwise-id: guard/capability-install-script
       shipwise-severity: high
       category: security
       cwe: ["CWE-494: Download of Code Without Integrity Check"]
@@ -36,7 +36,7 @@ rules:
     paths:
       include: ["package.json", "**/package.json"]
     metadata:
-      shipwise-id: guard/cap-install-script
+      shipwise-id: guard/capability-install-script
       shipwise-severity: medium
       category: security
       cwe: ["CWE-829: Inclusion of Functionality from Untrusted Control Sphere"]
