@@ -17,6 +17,9 @@ updated: 2026-12-09
 - `internal/fixproof/verify.go` — `Verify`/`VerifyWith` → `Outcome` (builds, tests, re-scan, fixed/introduced/unverified, `Proven`).
 - `internal/fixproof/suites.go` — per-ecosystem build/test commands, related-test selection, pass/fail count parsers.
 - `internal/fixproof/proof.go` — `Prove`: apply → verify → keep or restore (shared by `shipwise fix` and MCP `verify_fix`).
+- `internal/fixproof/diff.go` — `UnifiedDiff`: Myers line diff (prefix/suffix trimmed, O(D²) memory, replace-all past 2000 edits). Its output is exactly what `ParsePatch` accepts.
+- `internal/fixproof/upgrade.go` — `PlanUpgrade` (OSV `Remedy` → npm plan, validation only) and `ProveUpgrade` (temp copy, `npm install --ignore-scripts`, verify, manifest + lockfile patch). `Dirty` is the early git check.
+- `internal/cli/fix_upgrade.go` — `shipwise fix --finding ID` without `--patch`: plan → network consent → prove in the copy → show diff (long diffs saved to a temp file) → ask → `Apply` → real-tree rescan report → manual `npm install` step.
 - `internal/fixproof/run.go`, `proc_unix.go`, `proc_other.go` — argv runner, own process group killed on timeout, output cap.
 - `internal/detect/detect.go` — `Detect(root)`: languages/frameworks from package.json, requirements.txt, pyproject.toml, go.mod, Dockerfile.
 - `internal/engine/finding.go` — the contract: `Finding`, `Severity`, `Category`, `Result`, `Project`, `Scanner`.
@@ -39,6 +42,7 @@ updated: 2026-12-09
 - `fixproof.Apply(ctx, root, patch, ApplyOptions{AllowDirty, JournalDir}) (*Undo, error)` and `Undo.Restore()` / `Commit()` — for callers that verify in their own way.
 - `fixproof.VerifyWith(ctx, p, changed, baseline, Options{Scanners, Mode, Timeout, ScanTimeout, Targets}) Outcome`. `Proven` requires: no build failed, at least one test suite ran and passed, the re-scan ran with nothing new in the changed files, every baseline finding there was re-checked by its own tool, and every `Targets` ID is fixed. Modes: `ModeDefault` (related tests, else full), `ModeQuick` (related only), `ModeDeep` (full).
 - `fixproof.Recover(root, journalDir) (bool, error)` / `Pending(root, journalDir) bool`.
+- `fixproof.PlanUpgrade(root, finding) (UpgradePlan, error)` → `ErrNoAutoFix` unless the finding is an npm `Remedy` for a **direct** dependency with an exact or `^`/`~` spec next to a `package-lock.json`. `fixproof.ProveUpgrade(ctx, project, plan, baseline, Options) (UpgradeProof, error)`: the caller must have **network consent** first (decision #22.2). `UpgradeProof.Patch` is set only when proven; write it with `Apply`.
 
 ## Verify
 ```bash
@@ -63,5 +67,8 @@ go run ./cmd/shipwise scan .
 - `writeAtomic` uses a fixed temp name per target (`.<name>.shipwise-tmp`, `tempName`). Apply refuses if that name is already taken, so a temp found later is provably Shipwise's, and restore/Recover delete it after a crash mid-write. `Recover` re-validates every journal path before writing.
 - Errors: `ErrRestoreFailed` can come from Apply itself (a failure mid-write, then the restore fails too) with an empty `Proof.Changed`. Callers must check it **before** treating an empty `Changed` as "refused, nothing written".
 - `Proven` needs every existing build step to **pass**: a build that timed out or could not run blocks the fix like a failed one. jest/vitest "No tests found" counts as no tests (`nodeNoTests`), not a pass.
+- Upgrades (decisions #22.2/.3): consent once per run (`--yes` counts); `npm install --ignore-scripts --no-audit --no-fund` runs **only in a temp copy** (no `.git`, `node_modules`, venvs); only manifest + lockfile reach the user's tree; their `node_modules` is never touched, so the user runs `npm install` themselves. `Remedy` name/version come from the vulnerability DB and are regex-checked before argv. pnpm/yarn, transitive deps (overrides) and other ecosystems: `ErrNoAutoFix`, not automated yet.
+- The "fixed" check for upgrades compares by tool+rule+file and the rule includes the version (`lodash@4.18.0`). So an upgrade target that is itself vulnerable shows as "1 fixed, 1 new" → not proven. That is correct: the real 2026-12-09 run caught OSV proposing lodash 4.18.0, which a newer advisory affects.
+- The report JSON does not carry `Remedy` (report's view model). `fix` uses engine findings directly, so it is unaffected.
 - Changed paths go to runners as `./path` (`asArg`), so a file named like a flag stays a file. ParsePatch refuses `+`/`-`/context lines outside a parsed hunk and git blocks without `---/+++` (empty files): what is applied must equal what the user approved.
 - Claude Code's worktree guard refuses git commands aimed outside the worktree. Run demo repos from a script file in the scratchpad.
