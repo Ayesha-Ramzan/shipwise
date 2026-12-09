@@ -30,6 +30,7 @@ Findings (3)
      Where:    package-lock.json  (osv-scanner GHSA-x)
      Risk:     not described by the tool
      Solution: not described by the tool
+     Auto-fix: shipwise fix --finding 'osv|GHSA-x|package-lock.json'  (upgrade lodash 4.17.20 → 4.17.21)
 
 Not checked (1)
   - ruff: ruff not installed

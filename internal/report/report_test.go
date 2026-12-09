@@ -38,7 +38,8 @@ func fixtures() map[string]fixture {
 		Severity: engine.SeverityHigh, Category: engine.CategorySecret, Location: engine.Location{File: ".env", Line: 3}}
 	dep := engine.Finding{ID: "osv|GHSA-x|package-lock.json", Tool: "osv-scanner", RuleID: "GHSA-x",
 		Title: "lodash 4.17.20 has a known prototype pollution bug", Severity: engine.SeverityMedium,
-		Category: engine.CategoryDependency, Location: engine.Location{File: "package-lock.json"}}
+		Category: engine.CategoryDependency, Location: engine.Location{File: "package-lock.json"},
+		Remedy: &engine.Remedy{Kind: engine.RemedyUpgrade, Ecosystem: "npm", Package: "lodash", From: "4.17.20", To: "4.17.21"}}
 
 	full := []engine.Result{
 		{Tool: "semgrep", Status: engine.StatusFail, Findings: []engine.Finding{sqli}, Categories: []engine.Category{engine.CategorySecurity, engine.CategoryBug}},
@@ -184,5 +185,56 @@ func TestJSONSchema(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRemedy: an agent reading the JSON must find "remedy" exactly on the findings that have one.
+func TestRemedy(t *testing.T) {
+	var doc struct {
+		Findings []map[string]json.RawMessage `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(render(t, fixtures()["full"], "json", false)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	with := 0
+	for _, f := range doc.Findings {
+		raw, ok := f["remedy"]
+		if !ok {
+			continue
+		}
+		with++
+		var r engine.Remedy
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		want := engine.Remedy{Kind: "upgrade", Ecosystem: "npm", Package: "lodash", From: "4.17.20", To: "4.17.21"}
+		if r != want {
+			t.Errorf("remedy = %+v, want %+v", r, want)
+		}
+	}
+	if with != 1 || len(doc.Findings) != 3 {
+		t.Fatalf("%d of %d findings carry remedy, want 1 of 3 (key absent, not null, elsewhere)", with, len(doc.Findings))
+	}
+
+	out := render(t, fixtures()["full"], "terminal", false)
+	want := "Auto-fix: shipwise fix --finding 'osv|GHSA-x|package-lock.json'  (upgrade lodash 4.17.20 → 4.17.21)"
+	if !strings.Contains(out, want) {
+		t.Errorf("terminal missing %q:\n%s", want, out)
+	}
+	if n := strings.Count(out, "Auto-fix:"); n != 1 {
+		t.Errorf("Auto-fix lines = %d, want 1 (only findings with a remedy)", n)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	cases := map[string]string{
+		"osv|a|b@1": `'osv|a|b@1'`,
+		"it's":      `'it'\''s'`,
+		"$(rm -rf)": `'$(rm -rf)'`,
+	}
+	for in, want := range cases {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
+		}
 	}
 }

@@ -141,6 +141,13 @@
       "category": "dependency",
       "location": {
         "file": "package-lock.json"
+      },
+      "remedy": {
+        "kind": "upgrade",
+        "ecosystem": "npm",
+        "package": "lodash",
+        "from": "4.17.20",
+        "to": "4.17.21"
       }
     }
   ],
