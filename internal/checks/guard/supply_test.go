@@ -101,14 +101,17 @@ func TestOSADistance(t *testing.T) {
 }
 
 func TestSecrets(t *testing.T) {
+	// Built at runtime, like the token shapes below: a secret-shaped literal in the source would
+	// trip the repository's own secret scan (make self-scan).
+	fake := "abcd1234" + "efgh5678"
 	catch := []ServerEntry{
 		{Env: map[string]string{"SEARCH_API_KEY": "FAKE_KEY_shipwise_fixture_9f3c2a7b41d84e06c5"}},
 		{Env: map[string]string{"X": "ghp_" + strings.Repeat("a1B2", 9)}},                         // shape, any key name
 		{Headers: map[string]string{"Authorization": "Bearer sk-ant-" + strings.Repeat("x", 30)}}, // bearer stripped
-		{URL: "https://mcp.example.test/sse?api_key=abcd1234efgh5678"},
+		{URL: "https://mcp.example.test/sse?api_key=" + fake},
 		{Args: []string{"postgresql://app:s3cr3tPassw0rd@localhost/db"}},
-		{Args: []string{"--api-key", "abcd1234efgh5678"}},
-		{Args: []string{"--token=abcd1234efgh5678"}},
+		{Args: []string{"--api-key", fake}},
+		{Args: []string{"--token=" + fake}},
 		{Args: []string{"AKIA" + strings.Repeat("A", 16)}},
 	}
 	for _, s := range catch {
