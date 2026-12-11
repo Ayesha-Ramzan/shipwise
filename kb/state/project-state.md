@@ -7,6 +7,8 @@ updated: 2026-12-11
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-11: **v0.1.0 released** (first release): the tag ran the release workflow (tests with `-tags slow` green, goreleaser), and the draft was verified (checksums OK, linux/amd64 binary prints 0.1.0) and published with notes. Assets: 6 platform archives, checksums.txt + keyless cosign signature, install.sh. The repo is private, so the anonymous `releases/latest/download` install URL is 404 until it is made public.
+- 2026-12-11: browser smoke test with Playwright + headless Chromium (`make browser-smoke`) loads the scan report and the registry page: no console error, no external request, no broken link/anchor, no duplicate id, no script. Screenshots reviewed.
 - 2026-12-11: Guard registry code and disclosure policy started: `shipwise registry build` scans a package list with the Guard checks and writes a static JSON + HTML registry; a critical finding is withheld for a 30-day hold (no grade, counts or severities on the page) and cleared at once when fixed. Starter list `registry/packages.json` (the five field-tested servers), policy in `registry/README.md`. Only hosting/publication is left.
 - 2026-12-11: Phase 4 (Guard) complete: G6 field test written up (`kb/guard-field-test.md`), G7 `--live` sandboxed `tools/list` (Linux user/mount/net namespaces: read-only project, temp HOME, no network; never calls a tool), and tool shadowing now uses real tool names extracted from source/`tools.json` instead of the placeholder.
 - 2026-12-11: cross-layer checks added (`crosslayer.New()`): frontend API calls vs backend routes, SQL tables vs schema. Phase 5 now only lacks live API/browser smoke tests.
@@ -24,7 +26,7 @@ updated: 2026-12-11
 
 ## Verification and remaining scope
 - 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s); self-scan finds nothing.
-- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (a browser tool is not available in every session; Playwright covers it), Phase 6 release publication (tag + publish the draft) and marketplace listings, and the license choice. The Guard registry is local-only by the owner's 2026-12-11 decision (no hosting).
+- Blocked on the owner or external accounts: marketplace listings (needs accounts) and the license choice. Everything else in the plan is in the repo or done.
 - Module worktrees under `.claude/worktrees/` are kept for the next session; core and qa have uncommitted work there.
 
 ## Open owner decisions
