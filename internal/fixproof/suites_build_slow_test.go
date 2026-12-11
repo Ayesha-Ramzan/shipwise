@@ -1,3 +1,5 @@
+//go:build slow
+
 package fixproof
 
 import (
@@ -11,6 +13,8 @@ import (
 
 // TestGoBuildWritesNothing is the regression test for #45: the Go build step used to leave the
 // executable of a single-main-package module in the project root, even after a restored fix.
+// It needs the real toolchain (only `go build` itself knows what it writes), so it is a slow test;
+// the default suite pins the argv instead (TestGoBuildArgvDiscardsOutput).
 func TestGoBuildWritesNothing(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go not on PATH")

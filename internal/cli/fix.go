@@ -103,7 +103,6 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 		fmt.Fprintln(stderr, "shipwise fix: interrupted before anything was changed")
 		return ExitNotKept
 	}
-	beforeCard := engine.Score(before)
 	baseline := allFindings(before)
 	var targets []string
 	var target engine.Finding
@@ -128,7 +127,7 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 
 	if patch == nil {
 		return fixUpgrade(ctx, upgradeRun{
-			root: root, project: project, finding: target, baseline: baseline, before: beforeCard,
+			root: root, project: project, finding: target, baseline: baseline, before: before,
 			scanners: scanners, verify: verifyOpts, yes: *yes, allowDirty: *allowDirty, in: in,
 		}, stdout, stderr)
 	}
@@ -175,11 +174,20 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	}
 	fmt.Fprintln(stdout, "\nFix kept: build, tests and re-scan passed.")
 	fmt.Fprintln(stdout)
-	after := proof.Outcome.Scan.Results
-	if err := report.Terminal(stdout, project, after, engine.Score(after), report.Options{Color: wantColor(stdout), Before: &beforeCard}); err != nil {
+	writeFixReport(stdout, stderr, project, before, proof.Outcome.Scan.Results, proof.Outcome.Fixed, patch)
+	return ExitOK
+}
+
+func writeFixReport(stdout, stderr io.Writer, project engine.Project, before, after []engine.Result, proven []engine.Finding, patch []byte) {
+	fixes := make(map[string]report.Fix, len(proven))
+	for _, f := range proven {
+		fixes[f.ID] = report.Fix{Status: report.FixApplied, Diff: string(patch)}
+	}
+	first := report.Build(project, before, engine.Score(before), report.Options{Fixes: fixes})
+	last := report.Build(project, after, engine.Score(after), report.Options{})
+	if err := report.WriteCompareTerminal(stdout, report.Compare(first, last), report.Options{Color: wantColor(stdout)}); err != nil {
 		fmt.Fprintf(stderr, "shipwise fix: writing report: %v\n", err)
 	}
-	return ExitOK
 }
 
 func readPatch(name string) ([]byte, error) {

@@ -28,6 +28,20 @@ type Explanation struct {
 	ExcerptNote string         `json:"excerpt_note,omitempty"`
 }
 
+// MatchingFindings looks up an exact finding ID before optionally matching rule IDs.
+func MatchingFindings(rep report.Report, id string, matchRule bool) []report.Finding {
+	var matches []report.Finding
+	for _, f := range rep.Findings {
+		if f.ID == id {
+			return []report.Finding{f}
+		}
+		if matchRule && f.RuleID == id {
+			matches = append(matches, f)
+		}
+	}
+	return matches
+}
+
 func explainFinding(root string, f report.Finding) Explanation {
 	ex := Explanation{Finding: f, Excerpt: []Line{}}
 	if f.Location.Line <= 0 {

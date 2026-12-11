@@ -1,7 +1,7 @@
 ---
 type: state
 owner: orchestrator
-updated: 2026-12-09
+updated: 2026-12-11
 ---
 
 # Project state (orchestrator-edited; keep under 60 lines)
@@ -17,15 +17,14 @@ updated: 2026-12-09
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## In flight
-- core: #47 Guard G2 (changes requested: self-scan flags a base64 literal in guard_test.go) → #42 test time < 30 s.
-- report: #50 HTML + SARIF + before/after. scanners: #51 deploy + web checks. qa: #52 release pipeline.
-- After #47 merges: report G4 grade, agent G5 guard_* MCP tools, qa G6 field test, core `review|test|explain|deploy` commands, G2b package targets, G7 `--live`, Phase 7 registry.
+- GitHub main was at `0d41553` (#47 merged) when checked on 2026-12-11. Seven issues were open (#42, #50, #51, #52, #53, #54, #55), plus report PR #56.
+- Local integration includes the slow-tag tests (#42), HTML/SARIF and terminal fix comparisons (#50/#56), deploy and web checks (#51), release and installer setup (#52), MCP Guard and the Guard skill (#53/#55), and the four additional CLI commands (#54).
+- Local Guard adds per-server grades, opt-in package source scanning (npm, PyPI and public GitHub), and tool-list locks based on a reviewed `tools.json` export.
 
-## Next (Phase 1 — `shipwise scan`, see PLAN.md)
-1. core: stack detection + parallel runner + dedupe + score
-2. scanners: toolchain (pinned + sha256) and wrappers for Gitleaks, OSV-Scanner, Semgrep, Biome, Ruff
-3. report: terminal + JSON report
-4. qa: vulnerable fixture apps (Node/Express, Python/Flask) + e2e + CI
+## Verification and remaining scope
+- The full unit suite passed with one Go worker. Guard CLI and binary fixture tests passed with the same limit. Installer fixture tests and GoReleaser config validation passed. Full e2e, race and cross-platform release verification were stopped to lower CPU usage.
+- Guard G6 needs a completed field-test record. G7 needs a sandboxed live tool listing. Config shadowing still needs tool-list extraction.
+- Phase 5 still needs cross-layer checks and live API/browser smoke tests. Phase 6 still needs release publication and marketplace listings. Phase 7 needs the public registry and disclosure workflow.
 
 ## Open owner decisions
 - License (private repo for now; MIT or Apache-2.0 when it goes public).

@@ -28,6 +28,7 @@ type Config struct {
 	Scanners []engine.Scanner
 	Timeout  time.Duration // per scanner; zero means engine.DefaultTimeout
 	Version  string
+	Guard    GuardRunner
 	// JournalDir is fixproof's crash journal directory for verify_fix; "" means the user cache dir,
 	// the same one `shipwise fix --recover` reads.
 	JournalDir string
@@ -117,6 +118,7 @@ func New(cfg Config) *sdk.Server {
 	}, s.explain)
 
 	s.addVerifyFix(srv)
+	s.addGuard(srv)
 	return srv
 }
 
@@ -187,11 +189,11 @@ func (s *server) explain(ctx context.Context, req *sdk.CallToolRequest, in Expla
 	if err != nil {
 		return nil, Explanation{}, err
 	}
-	i := slices.IndexFunc(rep.Findings, func(f report.Finding) bool { return f.ID == in.FindingID })
-	if i < 0 {
+	findings := MatchingFindings(rep, in.FindingID, false)
+	if len(findings) == 0 {
 		return nil, Explanation{}, fmt.Errorf("no finding with id %q in the last scan of %s; run scan again and use an id from it", in.FindingID, rep.Project.Root)
 	}
-	return nil, explainFinding(rep.Project.Root, rep.Findings[i]), nil
+	return nil, explainFinding(rep.Project.Root, findings[0]), nil
 }
 
 // scanStart refuses while verify_fix has files patched, and returns the generation to compare
@@ -263,7 +265,7 @@ func filterResults(results []engine.Result, want []engine.Category) []engine.Res
 
 // Main runs `shipwise mcp [--root dir]... [--timeout d]` over stdin/stdout until the client
 // disconnects or ctx is cancelled. Logs go to stderr: stdout belongs to the protocol.
-func Main(ctx context.Context, version string, args []string, scanners []engine.Scanner, stderr io.Writer) int {
+func Main(ctx context.Context, version string, args []string, scanners []engine.Scanner, guard GuardRunner, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var dirs stringList
@@ -284,7 +286,7 @@ func Main(ctx context.Context, version string, args []string, scanners []engine.
 		fmt.Fprintf(stderr, "shipwise mcp: %v\n", err)
 		return 2
 	}
-	srv := New(Config{Roots: roots, Scanners: scanners, Timeout: *timeout, Version: version})
+	srv := New(Config{Roots: roots, Scanners: scanners, Timeout: *timeout, Version: version, Guard: guard})
 	if err := srv.Run(ctx, &sdk.StdioTransport{}); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(stderr, "shipwise mcp: %v\n", err)
 		return 1

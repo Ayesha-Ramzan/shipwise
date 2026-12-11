@@ -17,6 +17,7 @@ import (
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/guard"
 	"github.com/Ayesha-Ramzan/shipwise/internal/detect"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+	"github.com/Ayesha-Ramzan/shipwise/internal/mcp"
 	"github.com/Ayesha-Ramzan/shipwise/internal/report"
 	"github.com/Ayesha-Ramzan/shipwise/internal/scanners"
 )
@@ -28,6 +29,10 @@ type GuardDeps struct {
 	Registry       guard.RegistryOptions // Online is set from --online
 	Home           func() (string, error)
 	ConfigDir      func() (string, error) // per-OS user config dir (Claude Desktop lives below it)
+	Getwd          func() (string, error)
+	ResolvePath    func(string) (string, error) // optional restriction for config and script paths
+	ProjectOnly    bool
+	InspectArchive func(context.Context, string, string) error
 }
 
 // DefaultGuardDeps are the real ones.
@@ -36,8 +41,10 @@ func DefaultGuardDeps() GuardDeps {
 		FolderScanners: func() []engine.Scanner {
 			return []engine.Scanner{scanners.NewGuardSemgrep(), scanners.NewGuardOSV()}
 		},
-		Home:      os.UserHomeDir,
-		ConfigDir: os.UserConfigDir,
+		Home:           os.UserHomeDir,
+		ConfigDir:      os.UserConfigDir,
+		Getwd:          os.Getwd,
+		InspectArchive: guard.InspectArchive,
 	}
 }
 
@@ -55,6 +62,13 @@ type configFile struct {
 // folderTarget is a local MCP server or skill folder to check.
 type folderTarget struct{ dir, display string }
 
+type guardServer struct {
+	entry  guard.ServerEntry
+	base   string
+	dir    string
+	checks []engine.Result
+}
+
 type guardRun struct {
 	ctx     context.Context
 	deps    GuardDeps
@@ -62,6 +76,7 @@ type guardRun struct {
 	home    string
 	results []engine.Result
 	listed  []string // configs found, for the header
+	servers []guardServer
 	folders []folderTarget
 	seen    map[string]bool
 }
@@ -69,21 +84,27 @@ type guardRun struct {
 // Guard implements `shipwise guard [target]`. It reads configs and source text, runs the Guard
 // rule pack and OSV over local folders, and never executes anything from the target.
 func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "lock" {
+		return guardLock(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("guard", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	format := fs.String("format", "terminal", "report format: terminal or json")
+	format := fs.String("format", "terminal", "report format: terminal, json, html or sarif")
 	output := fs.String("output", "", "write the report to this file instead of stdout")
-	online := fs.Bool("online", false, "ask the npm/PyPI registry about launched packages (sends package names only)")
+	online := fs.Bool("online", false, "allow package metadata and source archive downloads (sends target names only)")
 	timeout := fs.Duration("timeout", engine.DefaultTimeout, "per-check time limit; a check that runs longer is reported as not checked")
 	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return ExitOK
+		}
 		return ExitUsage
 	}
 	if fs.NArg() > 1 {
 		fmt.Fprintf(stderr, "shipwise guard: expected at most one target, got %d\n", fs.NArg())
 		return ExitUsage
 	}
-	if *format != "terminal" && *format != "json" {
-		fmt.Fprintf(stderr, "shipwise guard: --format must be terminal or json, got %q\n", *format)
+	if reportRenderer(*format) == nil {
+		fmt.Fprintf(stderr, "shipwise guard: --format must be terminal, json, html or sarif, got %q\n", *format)
 		return ExitUsage
 	}
 	if *timeout <= 0 {
@@ -94,7 +115,11 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 	g := &guardRun{ctx: ctx, deps: deps, timeout: *timeout, seen: map[string]bool{}}
 	g.home, _ = deps.Home()
 
-	cwd, err := os.Getwd()
+	getwd := deps.Getwd
+	if getwd == nil {
+		getwd = os.Getwd
+	}
+	cwd, err := getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "shipwise guard: %v\n", err)
 		return ExitUsage
@@ -107,22 +132,35 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 			return ExitOK
 		}
 		g.checkConfigs(cfgs)
+		if len(cfgs) == 0 {
+			g.results = append(g.results, result("guard-config", nil, []string{"no agent config found"}, engine.CategoryConfig))
+		}
 	} else {
 		target := fs.Arg(0)
 		if packageTarget(target) {
-			fmt.Fprintf(stderr, "shipwise guard: package and git targets (%s) are not supported yet (planned); download it yourself and pass the folder\n", target)
-			return ExitUsage
+			if !*online {
+				fmt.Fprintln(stderr, "shipwise guard: package and Git targets require --online to download source; pass a local folder for an offline scan")
+				return ExitUsage
+			}
+			return g.scanArchive(target, *format, *output, stdout, stderr)
 		}
-		info, err := os.Stat(target)
+		abs := target
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(cwd, abs)
+		}
+		info, err := os.Stat(abs)
 		if err != nil {
 			fmt.Fprintf(stderr, "shipwise guard: %q is not a readable file or folder\n", target)
 			return ExitUsage
 		}
-		abs, _ := filepath.Abs(target)
 		if info.IsDir() {
 			project = detect.Detect(abs)
 			g.addFolder(abs, "")
 		} else {
+			if !info.Mode().IsRegular() {
+				fmt.Fprintln(stderr, "shipwise guard: expected a regular config file or directory")
+				return ExitUsage
+			}
 			project.Root = abs
 			g.checkConfigs([]configFile{explicitConfig(abs, filepath.Clean(target))})
 		}
@@ -132,7 +170,31 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 	return g.render(project, *format, *output, stdout, stderr)
 }
 
-// packageTarget reports targets that name something to download (G2b), not a local path.
+func (g *guardRun) scanArchive(target, format, output string, stdout, stderr io.Writer) int {
+	dir, err := os.MkdirTemp("", "shipwise-guard-")
+	if err != nil {
+		fmt.Fprintf(stderr, "shipwise guard: create temporary folder: %v\n", err)
+		return ExitUsage
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(g.ctx, g.timeout)
+	defer cancel()
+	inspect := g.deps.InspectArchive
+	if inspect == nil {
+		inspect = guard.InspectArchive
+	}
+	if err := inspect(ctx, target, dir); err != nil {
+		fmt.Fprintf(stderr, "shipwise guard: cannot inspect source archive: %v\n", err)
+		return ExitUsage
+	}
+	project := detect.Detect(dir)
+	project.Root = target
+	g.addFolder(dir, "")
+	g.checkFolders()
+	return g.render(project, format, output, stdout, stderr)
+}
+
+// packageTarget reports targets that name something to download.
 func packageTarget(t string) bool {
 	for _, p := range []string{"npm:", "pypi:", "git+", "git@", "git:", "http://", "https://", "ssh://"} {
 		if strings.HasPrefix(strings.ToLower(t), p) {
@@ -155,6 +217,9 @@ func (g *guardRun) discover(cwd string) []configFile {
 	}
 	add(configFile{path: filepath.Join(cwd, ".mcp.json"), display: ".mcp.json", base: cwd})
 	add(configFile{path: filepath.Join(cwd, ".cursor", "mcp.json"), display: ".cursor/mcp.json", base: cwd})
+	if g.deps.ProjectOnly {
+		return out
+	}
 	if g.home != "" {
 		add(configFile{path: filepath.Join(g.home, ".claude.json"), display: "~/.claude.json", scope: cwd})
 	}
@@ -182,14 +247,23 @@ func explicitConfig(abs, display string) configFile {
 }
 
 func (g *guardRun) checkConfigs(cfgs []configFile) {
-	var all []guard.ServerEntry
-	type entry struct {
-		s    guard.ServerEntry
-		base string
-	}
-	var entries []entry
 	for _, c := range cfgs {
-		servers, err := guard.ParseConfig(c.path, c.display)
+		var servers []guard.ServerEntry
+		var err error
+		if g.deps.ResolvePath != nil {
+			c.path, err = g.deps.ResolvePath(c.path)
+		}
+		if err == nil {
+			info, statErr := os.Stat(c.path)
+			switch {
+			case statErr != nil:
+				err = statErr
+			case !info.Mode().IsRegular():
+				err = errors.New("expected a regular file")
+			default:
+				servers, err = guard.ParseConfig(c.path, c.display)
+			}
+		}
 		if err != nil {
 			g.listed = append(g.listed, c.display+": could not be read")
 			g.results = append(g.results, engine.Result{
@@ -220,31 +294,36 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 		}
 		var findings []engine.Finding
 		for _, s := range servers {
-			findings = append(findings, guard.CheckServerConfig(s)...)
+			serverFindings := guard.CheckServerConfig(s)
+			findings = append(findings, serverFindings...)
 			base := c.base
 			if s.Scope != "" {
 				base = s.Scope
 			}
-			entries = append(entries, entry{s, base})
-			all = append(all, s)
+			g.servers = append(g.servers, guardServer{entry: s, base: base,
+				checks: []engine.Result{result("guard-config", serverFindings, nil, engine.CategorySecurity, engine.CategoryConfig)}})
 		}
 		g.results = append(g.results, result("guard-config ("+c.display+")", findings, nil, engine.CategorySecurity, engine.CategoryConfig))
 	}
-	if len(all) == 0 {
+	if len(g.servers) == 0 {
 		return
 	}
-	g.packageAge(all)
-	if len(all) > 1 {
-		g.results = append(g.results, engine.Result{
-			Tool: "guard-tool-shadowing", Status: engine.StatusNotChecked,
-			Reason:     "tool lists need static extraction, planned",
-			Categories: []engine.Category{engine.CategorySecurity},
-		})
+	g.packageAge()
+	if len(g.servers) > 1 {
+		shadowing := result("guard-tool-shadowing", nil, []string{"tool lists need static extraction, planned"}, engine.CategorySecurity)
+		g.results = append(g.results, shadowing)
+		for i := range g.servers {
+			g.servers[i].checks = append(g.servers[i].checks, shadowing)
+		}
 	}
 	var unchecked []string
-	for _, e := range entries {
-		if why := g.serverCode(e.s, e.base); why != "" {
-			unchecked = append(unchecked, e.s.Label()+": "+why)
+	for i := range g.servers {
+		s := &g.servers[i]
+		dir, why := g.serverCode(s.entry, s.base)
+		s.dir = dir
+		if why != "" {
+			s.checks = append(s.checks, result("guard-server-code", nil, []string{why}, engine.CategorySecurity))
+			unchecked = append(unchecked, s.entry.Label()+": "+why)
 		}
 	}
 	if len(unchecked) > 0 {
@@ -258,16 +337,18 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 
 // packageAge folds the per-server package-age results into one check. Servers that do not run a
 // registry package are not counted; with none, the check does not apply and is left out.
-func (g *guardRun) packageAge(servers []guard.ServerEntry) {
+func (g *guardRun) packageAge() {
 	var findings []engine.Finding
 	var reasons []string
 	applicable := false
-	for _, s := range servers {
-		r := guard.CheckPackageAge(g.ctx, s, g.deps.Registry)
+	for i := range g.servers {
+		s := &g.servers[i]
+		r := guard.CheckPackageAge(g.ctx, s.entry, g.deps.Registry)
 		if !r.Applicable {
 			continue
 		}
 		applicable = true
+		s.checks = append(s.checks, engine.Result{Tool: "guard-package-age", Status: r.Status, Reason: r.Reason, Findings: r.Findings})
 		findings = append(findings, r.Findings...)
 		if r.Status == engine.StatusNotChecked {
 			reasons = append(reasons, r.Reason)
@@ -283,12 +364,12 @@ var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "d
 
 // serverCode queues the local folder of a server's code, or says why its code is not checked.
 // Nothing here prints a server's args or env: they can hold secrets.
-func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
+func (g *guardRun) serverCode(s guard.ServerEntry, base string) (dir, reason string) {
 	if s.Command == "" {
-		return "remote server, its code is not available"
+		return "", "remote server, its code is not available"
 	}
 	if l, ok := guard.ParseLaunch(s); ok {
-		return fmt.Sprintf("runs the %s package %s; package targets are planned", l.Ecosystem, l.Name)
+		return "", fmt.Sprintf("runs the %s package %s; scan its source with shipwise guard --online", l.Ecosystem, l.Name)
 	}
 	name := strings.TrimSuffix(path.Base(strings.ReplaceAll(s.Command, `\`, "/")), ".exe")
 	// Only the script itself counts: the first non-flag argument of an interpreter, or a command
@@ -299,7 +380,7 @@ func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
 	case interpreters[name] || strings.HasPrefix(name, "python3."):
 		for i, a := range s.Args {
 			if a == "-m" {
-				return "runs a Python module; its code location is unknown"
+				return "", "runs a Python module; its code location is unknown"
 			}
 			if strings.HasPrefix(a, "-") || (i == 0 && a == "run" && (name == "deno" || name == "bun")) {
 				continue
@@ -311,7 +392,7 @@ func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
 		script = s.Command
 	}
 	if script == "" || !textExts[strings.ToLower(filepath.Ext(script))] {
-		return "could not locate its source code from the command (a binary or an unknown launcher)"
+		return "", "could not locate its source code from the command (a binary or an unknown launcher)"
 	}
 	p := script
 	switch {
@@ -319,16 +400,23 @@ func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
 		p = filepath.Join(g.home, p[2:])
 	case !filepath.IsAbs(p):
 		if base == "" {
-			return "its script path is relative and the agent's working directory is unknown"
+			return "", "its script path is relative and the agent's working directory is unknown"
 		}
 		p = filepath.Join(base, p)
 	}
-	if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
-		return "its script " + g.short(p) + " was not found"
+	if g.deps.ResolvePath != nil {
+		resolved, err := g.deps.ResolvePath(p)
+		if err != nil {
+			return "", "its script is unavailable inside the allowed roots"
+		}
+		p = resolved
 	}
-	dir := filepath.Dir(p)
+	if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+		return "", "its script " + g.short(p) + " was not found"
+	}
+	dir = filepath.Dir(p)
 	if dir == filepath.Dir(dir) || (g.home != "" && samePath(dir, g.home)) {
-		return "its script is directly in " + g.short(dir) + "; check the server's own folder with shipwise guard <folder>"
+		return "", "its script is directly in " + g.short(dir) + "; check the server's own folder with shipwise guard <folder>"
 	}
 	display := g.short(dir)
 	if base != "" {
@@ -337,7 +425,7 @@ func (g *guardRun) serverCode(s guard.ServerEntry, base string) string {
 		}
 	}
 	g.addFolder(dir, display)
-	return ""
+	return dir, ""
 }
 
 func (g *guardRun) addFolder(dir, display string) {
@@ -352,8 +440,21 @@ func (g *guardRun) addFolder(dir, display string) {
 func (g *guardRun) checkFolders() {
 	for _, t := range g.folders {
 		var rs []engine.Result
+		if r, ok := guard.CheckToolLock(t.dir); ok {
+			rs = append(rs, r)
+		}
 		if r, ok := checkSourceText(t.dir); ok {
 			rs = append(rs, r)
+		}
+		ctx, cancel := context.WithTimeout(g.ctx, g.timeout)
+		capabilities, err := guard.CheckCapabilitiesContext(ctx, t.dir)
+		cancel()
+		if err != nil {
+			capabilities.Status, capabilities.Reason = engine.StatusNotChecked, err.Error()
+		}
+		rs = append(rs, capabilities)
+		if capabilities.Status == engine.StatusFail && capabilities.Reason != "" {
+			rs = append(rs, result("guard-builtin-coverage", nil, []string{capabilities.Reason}, engine.CategorySecurity))
 		}
 		if sk, err := guard.CheckSkills(t.dir); err != nil {
 			rs = append(rs, engine.Result{Tool: "guard-skills", Status: engine.StatusNotChecked, Reason: err.Error()})
@@ -361,6 +462,11 @@ func (g *guardRun) checkFolders() {
 			rs = append(rs, result("guard-skills", sk.Findings, sk.NotChecked, engine.CategorySecurity))
 		}
 		rs = append(rs, engine.RunWithTimeout(g.ctx, engine.Project{Root: t.dir}, g.deps.FolderScanners(), g.timeout)...)
+		for i := range g.servers {
+			if g.servers[i].dir == t.dir {
+				g.servers[i].checks = append(g.servers[i].checks, rs...)
+			}
+		}
 		for _, r := range rs {
 			if t.display != "" {
 				r.Tool += " (" + t.display + ")"
@@ -373,6 +479,36 @@ func (g *guardRun) checkFolders() {
 			g.results = append(g.results, r)
 		}
 	}
+}
+
+func guardLock(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("guard lock", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: shipwise guard lock [path]\nWrites a lock for the reviewed tools.json in path (default: current directory).")
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return ExitOK
+		}
+		return ExitUsage
+	}
+	root := "."
+	switch fs.NArg() {
+	case 0:
+	case 1:
+		root = fs.Arg(0)
+	default:
+		fs.Usage()
+		return ExitUsage
+	}
+	dest, err := guard.WriteToolLock(filepath.Join(root, guard.ToolManifest))
+	if err != nil {
+		fmt.Fprintf(stderr, "shipwise guard lock: %v\n", err)
+		return ExitUsage
+	}
+	fmt.Fprintf(stdout, "Tool fingerprints written to %s\n", dest)
+	return ExitOK
 }
 
 // result is a check outcome: findings fail it; otherwise anything not checked makes it
@@ -480,6 +616,10 @@ func readCapped(p string, limit int64) ([]byte, error) {
 
 func (g *guardRun) render(project engine.Project, format, output string, stdout, stderr io.Writer) int {
 	card := engine.Score(g.results)
+	var grades []report.GuardServer
+	for _, server := range g.servers {
+		grades = append(grades, report.GradeGuardServer(server.entry.Label(), server.entry.Source.File, server.checks))
+	}
 	out, color := stdout, format == "terminal" && wantColor(stdout)
 	if output != "" {
 		f, err := os.Create(output)
@@ -490,8 +630,8 @@ func (g *guardRun) render(project engine.Project, format, output string, stdout,
 		defer f.Close()
 		out, color = f, false
 	}
-	if format == "json" {
-		if err := report.JSON(out, project, g.results, card, report.Options{}); err != nil {
+	if format != "terminal" {
+		if err := reportRenderer(format)(out, project, g.results, card, report.Options{GuardServers: grades}); err != nil {
 			fmt.Fprintf(stderr, "shipwise guard: writing report: %v\n", err)
 			return ExitUsage
 		}
@@ -505,13 +645,23 @@ func (g *guardRun) render(project engine.Project, format, output string, stdout,
 			}
 		}
 		if s := uniq(semgrep); len(s) > 0 {
-			fmt.Fprintf(&b, "dangerous-capability and exfiltration checks did not run: %s\n\n", strings.Join(s, "; "))
+			fmt.Fprintf(&b, "Semgrep Guard rules did not run: %s\n\n", strings.Join(s, "; "))
 		}
 		if len(g.listed) > 0 {
 			b.WriteString("Agent configs checked:\n")
 			for _, l := range g.listed {
 				fmt.Fprintf(&b, "  - %s\n", l)
 			}
+			b.WriteString("\n")
+		}
+		for _, server := range grades {
+			fmt.Fprintf(&b, "Server %s (%s): grade %s, %d of %d known checks pass\n",
+				server.Name, server.Config, server.Grade, server.Score.Pass, server.Score.Total)
+			for _, skipped := range server.NotChecked {
+				fmt.Fprintf(&b, "  - %s not checked: %s\n", skipped.Tool, skipped.Reason)
+			}
+		}
+		if len(grades) > 0 {
 			b.WriteString("\n")
 		}
 		io.WriteString(out, b.String())
@@ -581,4 +731,17 @@ func firstN(xs []string, n int) []string {
 		return xs[:n]
 	}
 	return xs
+}
+
+// runMCPGuard scopes discovery and paths found inside configs to the server's configured roots.
+func runMCPGuard(ctx context.Context, roots mcp.Roots, dir, target string, timeout time.Duration, stdout, stderr io.Writer) int {
+	deps := DefaultGuardDeps()
+	deps.Getwd = func() (string, error) { return dir, nil }
+	deps.ResolvePath = roots.ResolveEntry
+	deps.ProjectOnly = true
+	args := []string{"--format", "json", "--timeout", timeout.String()}
+	if target != "" {
+		args = append(args, "--", target)
+	}
+	return Guard(ctx, args, deps, stdout, stderr)
 }

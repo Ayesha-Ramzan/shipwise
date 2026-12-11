@@ -157,7 +157,7 @@ func TestToolsList(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"detect_stack", "explain_finding", "scan", "security_checklist", "verify_fix"}; !slices.Equal(names, want) {
+	if want := []string{"detect_stack", "explain_finding", "guard_config", "guard_package", "guard_server", "scan", "security_checklist", "verify_fix"}; !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
 }
@@ -485,7 +485,7 @@ func TestMainUsage(t *testing.T) {
 	}
 	for _, args := range cases {
 		var errb bytes.Buffer
-		if code := Main(context.Background(), "test", args, nil, &errb); code != 2 || errb.Len() == 0 {
+		if code := Main(context.Background(), "test", args, nil, nil, &errb); code != 2 || errb.Len() == 0 {
 			t.Errorf("Main(%v) = %d, stderr %q", args, code, errb.String())
 		}
 	}

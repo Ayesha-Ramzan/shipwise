@@ -424,3 +424,56 @@ func TestApplyKeepsMode(t *testing.T) {
 		}
 	}
 }
+
+// The Guard rule and skill reach every agent that init supports, and a second run adds nothing.
+func TestGuardRuleAndSkillInstalledEverywhere(t *testing.T) {
+	e := newEnv(t)
+	if code, out := e.run(t, "", "--agent", "all", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	rules := []string{
+		filepath.Join(e.project, "CLAUDE.md"),
+		filepath.Join(e.project, "AGENTS.md"),
+		filepath.Join(e.project, "GEMINI.md"),
+		filepath.Join(e.project, ".cursor", "rules", "shipwise.mdc"),
+		filepath.Join(e.project, ".windsurf", "rules", "shipwise.md"),
+	}
+	for _, p := range rules {
+		body := read(t, p)
+		if strings.Count(body, "Before adding any MCP server, skill or plugin, run Shipwise Guard") != 1 || strings.Count(body, markerStart) != 1 {
+			t.Errorf("%s: Guard rule missing or duplicated:\n%s", p, body)
+		}
+	}
+	for _, dir := range []string{filepath.Join(".claude", "skills"), filepath.Join(".agents", "skills")} {
+		skill := read(t, filepath.Join(e.project, dir, "shipwise-guard", "SKILL.md"))
+		if !strings.HasPrefix(skill, "---\nname: shipwise-guard\n") {
+			t.Errorf("%s: guard skill:\n%s", dir, skill)
+		}
+	}
+	before := snapshot(t, e.project, e.home)
+	if code, out := e.run(t, "", "--agent", "all", "--yes"); code != 0 || !strings.Contains(out, "Nothing to change.") {
+		t.Fatalf("second run: code %d\n%s", code, out)
+	}
+	if after := snapshot(t, e.project, e.home); len(after) != len(before) {
+		t.Errorf("second run wrote files: %v", keys(after))
+	}
+}
+
+// A user who ran an older init has the old block: a re-run adds the Guard rule inside the markers,
+// keeps their own text, and backs the file up first.
+func TestOldRulesBlockUpgradedInPlace(t *testing.T) {
+	e := newEnv(t)
+	old := "# Mine\n\nuse tabs\n\n" + markerStart + "\n## Shipwise\n\nan older rules block\n" + markerEnd + "\n\n# Also mine\n"
+	write(t, filepath.Join(e.project, "CLAUDE.md"), old)
+	if code, out := e.run(t, "", "--agent", "claude", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	got := read(t, filepath.Join(e.project, "CLAUDE.md"))
+	if !strings.HasPrefix(got, "# Mine\n\nuse tabs\n\n"+markerStart) || !strings.HasSuffix(got, markerEnd+"\n\n# Also mine\n") ||
+		strings.Contains(got, "an older rules block") || strings.Count(got, "run Shipwise Guard") != 1 {
+		t.Errorf("CLAUDE.md:\n%s", got)
+	}
+	if read(t, filepath.Join(e.project, "CLAUDE.md.shipwise.bak")) != old {
+		t.Error("the old file was not backed up")
+	}
+}

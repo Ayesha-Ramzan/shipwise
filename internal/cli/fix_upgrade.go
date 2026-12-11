@@ -12,7 +12,6 @@ import (
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 	"github.com/Ayesha-Ramzan/shipwise/internal/fixproof"
-	"github.com/Ayesha-Ramzan/shipwise/internal/report"
 )
 
 // upgradeRun carries what `shipwise fix --finding ID` (without --patch) needs.
@@ -21,7 +20,7 @@ type upgradeRun struct {
 	project    engine.Project
 	finding    engine.Finding
 	baseline   []engine.Finding
-	before     engine.Scorecard
+	before     []engine.Result
 	scanners   []engine.Scanner
 	verify     fixproof.Options
 	yes        bool
@@ -115,9 +114,7 @@ func fixUpgrade(ctx context.Context, r upgradeRun, stdout, stderr io.Writer) int
 	// The report rescans the real tree, so it shows the user's project, not the copy.
 	after := engine.RunWithTimeout(ctx, r.project, r.scanners, r.verify.ScanTimeout)
 	fmt.Fprintln(stdout)
-	if err := report.Terminal(stdout, r.project, after, engine.Score(after), report.Options{Color: wantColor(stdout), Before: &r.before}); err != nil {
-		fmt.Fprintf(stderr, "shipwise fix: writing report: %v\n", err)
-	}
+	writeFixReport(stdout, stderr, r.project, r.before, after, up.Outcome.Fixed, up.Patch)
 	dir := path.Join(".", plan.Dir)
 	fmt.Fprintf(stdout, "\nNext step (manual): run `%s install` in %s so node_modules matches the new lockfile.\n"+
 		"Shipwise does not touch node_modules.\n", plan.Manager, dir)

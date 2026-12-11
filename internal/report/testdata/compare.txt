@@ -1,0 +1,66 @@
+Shipwise before → after report
+Project:  /work/shop
+Stack:    languages javascript; frameworks express
+Date:     2026-12-09
+
+Score — known checks passing
+               Before     After
+  overall      0/100    → 50/100    2 pass · 1 fail · 1 not checked
+  bug          0/100    → 0/100     0 pass · 0 fail · 1 not checked
+  config       0/100    → —         not checked in this run
+  dependency   0/100    → 100/100   1 pass · 0 fail · 0 not checked
+  secret       0/100    → 100/100   1 pass · 0 fail · 0 not checked
+  security     0/100    → 0/100     0 pass · 1 fail · 0 not checked
+  A check that did not run counts as not passing.
+
+Fixed (2)
+  1. [HIGH] AWS access key committed
+     Where:    .env:3  (gitleaks aws-key)
+     Risk:     Anyone with the repo can use the key.
+     Solution: Revoke the key.
+     Fix:      resolved by a manual change
+  2. [MEDIUM] lodash 4.17.20 has a known prototype pollution bug
+     Where:    package-lock.json  (osv-scanner GHSA-x)
+     Risk:     Crafted input can change object behavior.
+     Solution: Upgrade lodash.
+     Fix:      applied — build, tests and re-scan passed — upgrade proven in a temporary copy
+     Diff:
+       --- a/package.json
+       +++ b/package.json
+       @@ -5,1 +5,1 @@
+       -    "lodash": "4.17.20"
+       +    "lodash": "4.17.21"
+
+Still open (1)
+  1. [CRITICAL] SQL query built from user input
+     Where:    src/db.js:12  (semgrep sqli)
+     Risk:     An attacker can read or change any row.
+     Solution: Use a parameterized query.
+     Fix:      suggested — not applied
+     Diff:
+       --- a/src/db.js
+       +++ b/src/db.js
+       @@ -12,1 +12,1 @@
+       -  db.query("SELECT * FROM users WHERE id = " + id);
+       +  db.query("SELECT * FROM users WHERE id = ?", [id]);
+
+New (1)
+  1. [HIGH] User input written into the page
+     Where:    src/view.js:7  (semgrep xss)
+     Risk:     A visitor's browser can run attacker script.
+     Solution: Escape the value before output.
+     Fix:      manual — needs your change
+
+Not confirmed (1)
+  Gone from the report, but the check that found them did not run again, so they are not counted as fixed:
+  - server.js:4  Missing anti-framing header (zap)
+
+Manual items (1)
+  - [HIGH] src/view.js:7  User input written into the page
+      Escape the value before output.
+
+Not checked (1)
+  - ruff: ruff not installed
+
+Checks before: 4 ran · 0 pass · 4 fail · 1 not checked
+Checks after:  3 ran · 2 pass · 1 fail · 1 not checked

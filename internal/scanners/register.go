@@ -1,6 +1,10 @@
 package scanners
 
-import "github.com/Ayesha-Ramzan/shipwise/internal/engine"
+import (
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/deploy"
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/web"
+	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
+)
 
 // init registers every wrapper so `shipwise scan` runs it; cmd/shipwise blank-imports this package.
 // Each wrapper decides for itself (Applies) whether it is relevant to the detected stack.
@@ -10,7 +14,8 @@ func init() {
 	}
 }
 
-// All returns a fresh instance of every scanner wrapper, in a stable order.
+// All returns a fresh instance of every scanner wrapper and built-in check, in a stable order.
+// The built-in checks (deploy, web) need no external tool, so they run offline and never download.
 func All() []engine.Scanner {
 	return []engine.Scanner{
 		NewGitleaks(),
@@ -18,5 +23,7 @@ func All() []engine.Scanner {
 		NewSemgrep(),
 		NewBiome(),
 		NewRuff(),
+		deploy.New(),
+		web.New(),
 	}
 }

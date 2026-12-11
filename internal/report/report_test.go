@@ -15,6 +15,8 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files in testdata/")
 
+var allFormats = []string{"terminal", "json", "html", "sarif"}
+
 var fixedNow = time.Date(2026, 12, 9, 10, 30, 0, 0, time.UTC)
 
 // fixture is one scan as the CLI would hand it to the report.
@@ -22,7 +24,15 @@ type fixture struct {
 	project engine.Project
 	results []engine.Result
 	before  *engine.Scorecard
+	fixes   map[string]Fix
 }
+
+const sqliDiff = `--- a/src/db.js
++++ b/src/db.js
+@@ -12,1 +12,1 @@
+-  db.query("SELECT * FROM users WHERE id = " + id);
++  db.query("SELECT * FROM users WHERE id = ?", [id]);
+`
 
 func fixtures() map[string]fixture {
 	proj := engine.Project{Root: "/work/shop", Languages: []string{"javascript"}, Frameworks: []string{"express"}}
@@ -59,7 +69,9 @@ func fixtures() map[string]fixture {
 		engine.Result{Tool: "headers", Status: engine.StatusFail, Categories: []engine.Category{engine.CategoryConfig}}))
 
 	return map[string]fixture{
-		"full":         {project: proj, results: full},
+		"full": {project: proj, results: full, fixes: map[string]Fix{
+			sqli.ID: {Status: FixSuggested, Diff: sqliDiff, Note: "use a parameterized query"},
+		}},
 		"empty":        {project: engine.Project{Root: "/work/empty"}},
 		"all_pass":     {project: proj, results: allPass},
 		"before_after": {project: proj, results: allPass, before: &before},
@@ -69,12 +81,17 @@ func fixtures() map[string]fixture {
 func render(t *testing.T, f fixture, format string, color bool) string {
 	t.Helper()
 	var buf bytes.Buffer
-	opts := Options{Now: fixedNow, Color: color, Before: f.before}
+	opts := Options{Now: fixedNow, Color: color, Before: f.before, Fixes: f.fixes, ToolVersion: "test"}
 	card := engine.Score(f.results)
 	var err error
-	if format == "json" {
+	switch format {
+	case "json":
 		err = JSON(&buf, f.project, f.results, card, opts)
-	} else {
+	case "html":
+		err = WriteHTML(&buf, f.project, f.results, card, opts)
+	case "sarif":
+		err = WriteSARIF(&buf, f.project, f.results, card, opts)
+	default:
 		err = Terminal(&buf, f.project, f.results, card, opts)
 	}
 	if err != nil {
@@ -85,10 +102,10 @@ func render(t *testing.T, f fixture, format string, color bool) string {
 
 func TestGolden(t *testing.T) {
 	for name, f := range fixtures() {
-		for _, format := range []string{"terminal", "json"} {
+		for _, format := range allFormats {
 			t.Run(name+"/"+format, func(t *testing.T) {
 				got := render(t, f, format, false)
-				ext := map[string]string{"terminal": ".txt", "json": ".json"}[format]
+				ext := map[string]string{"terminal": ".txt", "json": ".json", "html": ".html", "sarif": ".sarif"}[format]
 				path := filepath.Join("testdata", name+ext)
 				if *update {
 					if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -111,7 +128,7 @@ func TestGolden(t *testing.T) {
 // and never prints a "100%" score.
 func TestWording(t *testing.T) {
 	for name, f := range fixtures() {
-		for _, format := range []string{"terminal", "json"} {
+		for _, format := range allFormats {
 			for _, color := range []bool{false, true} {
 				out := strings.ToLower(render(t, f, format, color))
 				for _, banned := range []string{"secure", "safe", "100%"} {

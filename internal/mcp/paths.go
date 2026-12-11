@@ -33,18 +33,37 @@ func NewRoots(dirs []string) (Roots, error) {
 // Resolve returns the real directory for a client-supplied path, or an error when it does not
 // exist, is not a directory, or lies outside every root. An empty path means the first root.
 func (r Roots) Resolve(path string) (string, error) {
+	real, err := r.ResolveEntry(path)
+	if err != nil {
+		return "", err
+	}
+	return realDir(real)
+}
+
+// ResolveEntry resolves a directory or regular file confined to the configured roots.
+func (r Roots) ResolveEntry(path string) (string, error) {
+	if len(r) == 0 {
+		return "", errors.New("no root directory")
+	}
 	if path == "" {
 		path = "."
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(r[0], path)
 	}
-	real, err := realDir(path)
+	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
 	for _, root := range r {
 		if within(root, real) {
+			info, err := os.Stat(real)
+			if err != nil {
+				return "", err
+			}
+			if !info.IsDir() && !info.Mode().IsRegular() {
+				return "", fmt.Errorf("%q is neither a directory nor a regular file", path)
+			}
 			return real, nil
 		}
 	}

@@ -9,13 +9,13 @@ import (
 var frontmatter = regexp.MustCompile(`(?s)\A---\nname: ([a-z-]+)\ndescription: [^\n]+\n---\n`)
 
 // Tools the skills may call: the MCP server's tools.
-var knownTools = []string{"detect_stack", "scan", "security_checklist", "explain_finding", "verify_fix"}
+var knownTools = []string{"detect_stack", "scan", "security_checklist", "explain_finding", "verify_fix", "guard_config", "guard_server", "guard_package"}
 
 // Tool arguments the skills may name in backticks.
 var knownArgs = []string{"finding_id", "finding_ids"}
 
 func TestSkills(t *testing.T) {
-	want := []string{"shipwise-audit", "shipwise-fix", "shipwise-predeploy", "shipwise-review"}
+	want := []string{"shipwise-audit", "shipwise-fix", "shipwise-guard", "shipwise-predeploy", "shipwise-review"}
 	skills := Skills()
 	if len(skills) != len(want) {
 		t.Fatalf("skills = %d, want %d", len(skills), len(want))
@@ -63,9 +63,31 @@ func TestAuditReportFormat(t *testing.T) {
 	}
 }
 
+// The guard skill is a safety check on other people's code: it must never run the target, never
+// call it safe, and never add it before the user has seen the result.
+func TestGuardSkill(t *testing.T) {
+	var body string
+	for _, s := range Skills() {
+		if s.Name == "shipwise-guard" {
+			body = string(s.Content)
+		}
+	}
+	if body == "" {
+		t.Fatal("no shipwise-guard skill")
+	}
+	for _, want := range []string{
+		"guard_config", "guard_server", "not supported yet", "Do not run the target",
+		"Never say a server, skill or plugin is \"safe\"", "only after they agree", "N of M known checks pass", "Not checked",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("guard skill lacks %q", want)
+		}
+	}
+}
+
 func TestRules(t *testing.T) {
 	r := Rules()
-	for _, s := range []string{"scan", "not_checked", "100% secure", "verify_fix", "keep:false"} {
+	for _, s := range []string{"scan", "not_checked", "100% secure", "verify_fix", "keep:false", "Shipwise Guard", "guard_config", "guard_server", "show the user the result"} {
 		if !strings.Contains(r, s) {
 			t.Errorf("rules lack %q", s)
 		}

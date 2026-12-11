@@ -164,7 +164,7 @@ func TestGuardConfigPlanted(t *testing.T) {
 			t.Errorf("folder %s not checked as a server folder: %+v", f, js.Checks)
 		}
 	}
-	if !strings.Contains(term, "dangerous-capability and exfiltration checks did not run") {
+	if !strings.Contains(term, "Semgrep Guard rules did not run") {
 		t.Errorf("semgrep banner missing:\n%s", term)
 	}
 	if strings.Contains(term, fakeSecret) || strings.Contains(raw, fakeSecret) || strings.Contains(raw, "9f3c2a7b") {
@@ -192,7 +192,7 @@ func TestGuardFolders(t *testing.T) {
 	}{
 		{"skill-poisoned", ExitFindings, map[string]string{"guard-skills": "fail"}, true},
 		{"skill-clean", ExitOK, map[string]string{"guard-skills": "pass"}, false},
-		{"shell-exec", ExitOK, map[string]string{"guard-semgrep": "not_checked", "guard-text": "pass"}, false},
+		{"shell-exec", ExitFindings, map[string]string{"guard-semgrep": "not_checked", "guard-text": "pass", "guard-builtin": "fail"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -208,7 +208,7 @@ func TestGuardFolders(t *testing.T) {
 			if (len(js.Findings) > 0) != tc.findings {
 				t.Errorf("findings = %d\n%s", len(js.Findings), term)
 			}
-			if tc.fixture == "shell-exec" && !strings.Contains(term, "dangerous-capability and exfiltration checks did not run: ") {
+			if tc.fixture == "shell-exec" && !strings.Contains(term, "Semgrep Guard rules did not run: ") {
 				t.Errorf("semgrep banner missing:\n%s", term)
 			}
 			if !tc.findings && !strings.Contains(term, "No known issues found in ") {
@@ -308,7 +308,7 @@ func TestGuardServerCodeLocator(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &guardRun{home: home, seen: map[string]bool{}}
-			why := g.serverCode(guard.ServerEntry{Name: "x", Command: tc.cmd, Args: tc.args}, tc.base)
+			_, why := g.serverCode(guard.ServerEntry{Name: "x", Command: tc.cmd, Args: tc.args}, tc.base)
 			got := ""
 			if len(g.folders) == 1 {
 				got = g.folders[0].display
@@ -378,7 +378,7 @@ func TestGuardUsage(t *testing.T) {
 		if code := Guard(context.Background(), args, deps, &out, &errb); code != ExitUsage {
 			t.Errorf("%v: exit %d, want %d", args, code, ExitUsage)
 		}
-		if strings.HasPrefix(args[0], "npm:") && !strings.Contains(errb.String(), "not supported yet (planned)") {
+		if strings.HasPrefix(args[0], "npm:") && !strings.Contains(errb.String(), "require --online") {
 			t.Errorf("npm target message: %s", errb.String())
 		}
 	}

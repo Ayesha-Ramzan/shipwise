@@ -135,6 +135,19 @@ func runTests(ctx context.Context, root string, opts Options, s suite, changed [
 // reasonNoTests marks a run that selected zero tests; only then does selection fall back.
 const reasonNoTests = "no tests ran"
 
+// RunTestSuites runs the full suite for each ecosystem detected at root.
+func RunTestSuites(ctx context.Context, root string, timeout time.Duration) []Step {
+	if timeout <= 0 {
+		timeout = DefaultCommandTimeout
+	}
+	opts := Options{Mode: ModeDeep, Timeout: timeout}
+	var steps []Step
+	for _, s := range detectSuites(root) {
+		steps = append(steps, runTests(ctx, root, opts, s, nil))
+	}
+	return steps
+}
+
 // countFunc extracts passed/failed test counts from output; -1 means unknown.
 type countFunc func(out string) (passed, failed int)
 

@@ -84,6 +84,7 @@ type Finding struct {
 	Severity Severity `json:"severity"`
 	Category Category `json:"category"`
 	Location Location `json:"location"`
+	Subject  string   `json:"subject,omitempty"` // distinguishes entities sharing a rule and location
 	CWE      []string `json:"cwe,omitempty"`
 	OWASP    []string `json:"owasp,omitempty"` // e.g. "A03:2021"
 	// Remedy is set only when Shipwise can fix the finding deterministically. nil means no known
@@ -105,7 +106,11 @@ type Remedy struct {
 
 // Key identifies a finding for dedupe: two tools reporting the same rule family at the same place.
 func (f Finding) Key() string {
-	return fmt.Sprintf("%s|%s|%s", f.Category, f.Location, f.RuleID)
+	key := fmt.Sprintf("%s|%s|%s", f.Category, f.Location, f.RuleID)
+	if f.Subject != "" {
+		key += "\x00" + f.Subject
+	}
+	return key
 }
 
 // CheckStatus is the honest outcome of one check. NotChecked must never be counted as a pass.

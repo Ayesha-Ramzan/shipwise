@@ -28,6 +28,7 @@ func fixRepo(t *testing.T) string {
 	}
 	t.Setenv("GOFLAGS", "-mod=mod")
 	t.Setenv("GOPROXY", "off")
+	useGo(t) // fake go by default, the real toolchain with -tags slow
 	root := t.TempDir()
 	for name, content := range map[string]string{
 		"go.mod": "module example.com/p\n\ngo 1.21\n", "calc/calc.go": calcOK, "calc/calc_test.go": calcTest,
