@@ -7,6 +7,8 @@ updated: 2026-12-11
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-11: main pushed to `4af4e28` (origin in sync). Report PR #56 merged; #42 (slow tag, `go test ./...` 7 s) and #54 (`test`/`explain`/`review`/`deploy`) closed with evidence. No open issues or PRs.
+- 2026-12-11: fixed the HTML/SARIF merge fallout on main: duplicate `dateOf`, gofmt in `report.go`, and a page template that had lost an `{{end}}`, a `</th>`, the `</footer>` and the "that ran" wording (the report goldens caught it). Also merged the remote `removePartialSnapshotFile` fix + Guard field-test record.
 - 2026-12-09: #48 qa fix e2e + go build no longer writes into the project (closes #34, #45). #49 built-in Guard capability/exfil checks (closes #43). #4 closed (stale).
 - 2026-12-09: #46 OSV Remedy target must have no known advisory (closes #37). #44 Remedy shown in JSON + terminal report (closes #38).
 - 2026-12-09: #40 MCP `verify_fix` (keep:false default via `ProveOptions.Trial`; Phase 2/3 agent side done). #39 x/sys v0.44.0 (self-scan clean).
@@ -16,15 +18,11 @@ updated: 2026-12-11
 - 2026-12-09: Phase 1 `shipwise scan` merged: #3 pipeline, #5 toolchain, #9 report, #11 Gitleaks/OSV/Semgrep/Biome/Ruff, #13 fixtures+e2e+CI (green). Real scan finds fake AWS key + lodash CVEs.
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
-## In flight
-- GitHub main was at `0d41553` (#47 merged) when checked on 2026-12-11. Seven issues were open (#42, #50, #51, #52, #53, #54, #55), plus report PR #56.
-- Local integration includes the slow-tag tests (#42), HTML/SARIF and terminal fix comparisons (#50/#56), deploy and web checks (#51), release and installer setup (#52), MCP Guard and the Guard skill (#53/#55), and the four additional CLI commands (#54).
-- Local Guard adds per-server grades, opt-in package source scanning (npm, PyPI and public GitHub), and tool-list locks based on a reviewed `tools.json` export.
-
 ## Verification and remaining scope
-- The full unit suite passed with one Go worker. Guard CLI and binary fixture tests passed with the same limit. Installer fixture tests and GoReleaser config validation passed. Full e2e, race and cross-platform release verification were stopped to lower CPU usage.
-- Guard G6 needs a completed field-test record. G7 needs a sandboxed live tool listing. Config shadowing still needs tool-list extraction.
+- 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s).
+- Guard G6 needs a completed field-test record (record now in `kb/guard-field-test.md`). G7 needs a sandboxed live tool listing. Config shadowing still needs tool-list extraction.
 - Phase 5 still needs cross-layer checks and live API/browser smoke tests. Phase 6 still needs release publication and marketplace listings. Phase 7 needs the public registry and disclosure workflow.
+- Module worktrees under `.claude/worktrees/` are kept for the next session; core and qa have uncommitted work there.
 
 ## Open owner decisions
 - License (private repo for now; MIT or Apache-2.0 when it goes public).
