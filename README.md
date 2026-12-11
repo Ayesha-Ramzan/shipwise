@@ -6,6 +6,18 @@ A free, lightweight, single-binary toolkit that finds and fixes bugs and securit
 
 See [PLAN.md](PLAN.md) for the roadmap and [project state](kb/state/project-state.md) for the latest implementation and verification status.
 
+## Install
+
+Download the archive for your platform from the [latest release](https://github.com/Ayesha-Ramzan/shipwise/releases/latest) and verify it against `checksums.txt`, or on Linux and macOS:
+
+```bash
+curl -fsSL https://github.com/Ayesha-Ramzan/shipwise/releases/latest/download/install.sh | sh
+```
+
+The install script checks the keyless cosign signature of the checksums before installing to `~/.local/bin` (set `SHIPWISE_INSTALL_DIR` to change it) and never uses sudo. On Windows, use the ZIP and verify its checksum.
+
+Or build from source:
+
 ```bash
 make build
 ./bin/shipwise version
@@ -24,6 +36,9 @@ make build
 | `shipwise fix --finding ID [path]` | Propose and verify a supported npm dependency upgrade. |
 | `shipwise mcp [--root dir]` | Serve project scan, fix verification and Guard tools to an agent over stdio. |
 | `shipwise init --dry-run` | Preview the MCP, skills and rules changes for your agent. |
+| `shipwise guard [--live] [target]` | Check an agent config, MCP server, skill or package before trusting it. `--live` lists a stdio server's tools in a sandbox without calling any. |
+| `shipwise guard lock [path]` | Fingerprint a reviewed `tools.json` and flag later changes. |
+| `shipwise registry build --list packages.json --out dir` | Scan a package list and write the local Guard registry page. |
 
 The score counts checks that did not run in the denominator. Reports list the reason for each skipped check. Run `shipwise <command> --help` for options.
 
@@ -35,11 +50,22 @@ shipwise guard --format json ./my-mcp-server
 shipwise guard --online npm:@modelcontextprotocol/server-filesystem
 shipwise guard --online pypi:mcp-server-time
 shipwise guard --online 'https://github.com/owner/repository#ref'
+shipwise guard --live .mcp.json
 ```
 
 Guard reads configs, skills and source files. Package mode downloads npm, PyPI or public GitHub source archives into a temporary directory and scans their contents without running them. npm and PyPI downloads are checked against registry-provided hashes. MCP tools `guard_config` and `guard_server` accept paths inside configured roots. Use the CLI's `--online` flag for package downloads.
 
+`--live` (opt-in, Linux) starts each configured stdio server once in a sandbox and asks only for its tool list - it never calls a tool. The sandbox is a user, mount and network namespace mapped to you: the project is read-only, your real home is hidden, HOME and TMPDIR are temporary, the server gets none of the config's `env` values, and there is no network. The listed tool names and descriptions are checked like any other text the agent would read, and a server that cannot start is reported as not checked, never as clean.
+
 To track changes to a reviewed tool list, save a `tools/list` result with a top-level `tools` array as `tools.json` in the server folder. Run `shipwise guard lock ./my-mcp-server` and keep `shipwise-guard.lock` with the reviewed files. Later scans flag added, removed or changed tools.
+
+## Registry
+
+`shipwise registry build` scans a list of public packages with the Guard checks and writes a static `index.json` + `index.html` you open locally - no hosting (see [registry/README.md](registry/README.md)). A critical finding is held off the page for 30 days so the maintainer hears first; the hold is stored in `state.json` and cleared at once when the package is fixed.
+
+```bash
+shipwise registry build --list registry/packages.json --out registry/site --online
+```
 
 ## Development
 
@@ -47,6 +73,11 @@ To track changes to a reviewed tool list, save a `tools/list` result with a top-
 make test
 make lint
 make install-test
+make browser-smoke   # needs: cd e2e/browser && npm install && npx playwright install chromium --only-shell
 ```
 
 For a low-CPU unit run, use `GOMAXPROCS=1 go test -p 1 -parallel 1 ./...`. The tagged release workflow builds Linux, macOS and Windows archives for amd64 and arm64 and signs the checksums. The install script supports Linux and macOS. Use the Windows ZIP and verify its checksum on Windows.
+
+## License
+
+[MIT](LICENSE) © 2026 Ayesha Ramzan.

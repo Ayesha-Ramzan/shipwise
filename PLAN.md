@@ -55,12 +55,14 @@ Ideas we take (reimplemented, not copied): false-positive filtering (VulnSink), 
 | Phase | Outcome | Modules |
 |---|---|---|
 | 1 ✅ | `shipwise scan`: stack detection, toolchain, Gitleaks/OSV/Semgrep/Biome/Ruff, dedupe, score, terminal + JSON report, fixtures + e2e + CI | core, scanners, report, qa |
-| 2 | `shipwise mcp` + `shipwise init` + skills pack | agent |
-| 3 | `shipwise fix` with fix proof; smart test selection | core |
-| 4 | **Shipwise Guard** (`shipwise guard`): scan MCP servers, skills and agent configs before trusting them | all |
-| 5 | cross-layer analysis, deploy checks, live API/frontend tests, before/after HTML report | scanners, report |
-| 6 | release: goreleaser, signing, install script, marketplace listings | qa |
-| 7 | Guard public registry (static site of grades) with responsible disclosure | qa, report |
+| 2 ✅ | `shipwise mcp` + `shipwise init` + skills pack | agent |
+| 3 ✅ | `shipwise fix` with fix proof; smart test selection | core |
+| 4 ✅ | **Shipwise Guard** (`shipwise guard`): scan MCP servers, skills and agent configs before trusting them (`--live` sandbox, tool shadowing, lock) | all |
+| 5 ◐ | cross-layer analysis ✅, deploy checks ✅, browser smoke ✅ (Playwright), before/after HTML report ✅; live API probing (bad input, auth, empty payloads against a running server) not built | scanners, report |
+| 6 ◐ | release ✅ (v0.1.0 published, goreleaser, signing, install script); marketplace listings need the owner's accounts | qa |
+| 7 ◐ | local Guard registry ✅ (`shipwise registry build`, 30-day hold, disclosure policy); no hosting by the owner's decision | qa, report |
+
+✅ done · ◐ partly done (the rest is listed in the row)
 
 **Why Guard is Phase 4 (owner decision 2026-12-09):** it reuses Phase 1 (pipeline, Semgrep/OSV
 wrappers, report) and Phase 2 (MCP tools, `init` skills), and does not need fix proof, so it lands
