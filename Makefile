@@ -2,7 +2,7 @@
 GO ?= go
 BIN := bin/shipwise
 
-.PHONY: build test e2e lint self-scan clean
+.PHONY: build test e2e lint self-scan install-test clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/shipwise
@@ -24,6 +24,9 @@ lint:
 # Scans this repository except testdata/fixtures (deliberately vulnerable); see scripts/self-scan.sh.
 self-scan:
 	bash scripts/self-scan.sh
+
+install-test:
+	sh scripts/test-install.sh
 
 clean:
 	rm -rf bin

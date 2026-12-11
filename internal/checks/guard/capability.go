@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -29,12 +30,12 @@ const CapabilityTool = "guard-builtin"
 
 // maxSourceBytes: bigger files are bundles or data, not hand-written server code.
 const maxSourceBytes = 1 << 20
+const maxCapabilityFiles = 5000
 
 // CheckCapabilities scans the JavaScript/TypeScript and Python sources and the package.json files
 // under root (an MCP server folder) for dangerous capabilities and for a credential read that
-// shares a file with a network call. It needs no external tool, so it always runs: the status is
-// pass or fail, never not_checked. What it did not look at (files over 1 MiB, unreadable files,
-// symlinks, a malformed package.json) is listed in Result.Reason, so a pass never hides a gap.
+// shares a file with a network call. It needs no external tool. Coverage gaps are reported in
+// Result.Reason, and an incomplete check without findings is not_checked.
 //
 // This is a floor, not the precise check. It reads tokens, not data flow:
 //   - exfil-credential-to-network means "one file reads a credential path AND calls a network
@@ -43,6 +44,11 @@ const maxSourceBytes = 1 << 20
 //     several variables) is not seen; neither is code behind an alias the lexer cannot resolve.
 //   - Go sources are left to Semgrep.
 func CheckCapabilities(root string) (engine.Result, error) {
+	return CheckCapabilitiesContext(context.Background(), root)
+}
+
+// CheckCapabilitiesContext checks local source and observes cancellation between files.
+func CheckCapabilitiesContext(ctx context.Context, root string) (engine.Result, error) {
 	res := engine.Result{Tool: CapabilityTool, Categories: []engine.Category{engine.CategorySecurity}}
 	info, err := os.Stat(root)
 	if err != nil {
@@ -52,7 +58,12 @@ func CheckCapabilities(root string) (engine.Result, error) {
 		return res, fmt.Errorf("%s is not a directory", root)
 	}
 	var notes []string
+	files := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			notes = append(notes, ctx.Err().Error())
+			return fs.SkipAll
+		}
 		rel := relSlash(root, path)
 		if err != nil {
 			if path == root {
@@ -71,6 +82,11 @@ func CheckCapabilities(root string) (engine.Result, error) {
 		if kind == "" {
 			return nil
 		}
+		if files == maxCapabilityFiles {
+			notes = append(notes, fmt.Sprintf("more than %d supported files", maxCapabilityFiles))
+			return fs.SkipAll
+		}
+		files++
 		if !d.Type().IsRegular() {
 			notes = append(notes, rel+": not a regular file (symlinks are not followed)")
 			return nil
@@ -115,11 +131,17 @@ func CheckCapabilities(root string) (engine.Result, error) {
 		return a.Line < b.Line
 	})
 	res.Status = engine.StatusPass
+	if len(notes) > 0 {
+		res.Reason = "not scanned: " + strings.Join(notes[:min(5, len(notes))], "; ")
+		if len(notes) > 5 {
+			res.Reason += fmt.Sprintf(" (and %d more)", len(notes)-5)
+		}
+		res.Status = engine.StatusNotChecked
+	} else if files == 0 {
+		res.Status, res.Reason = engine.StatusNotChecked, "no supported source files or package manifests"
+	}
 	if len(res.Findings) > 0 {
 		res.Status = engine.StatusFail
-	}
-	if len(notes) > 0 {
-		res.Reason = "not scanned: " + strings.Join(notes, "; ")
 	}
 	return res, nil
 }
@@ -307,44 +329,44 @@ func analyzeJS(toks []tok) ([]hit, []int, bool) {
 	var sinks []int
 	ns, funcs := childProcessNames(toks, b)
 	for i, t := range toks {
-		switch t.kind {
+		switch t.Kind {
 		case tStr:
-			if m, ok := credentialString(t.text); ok {
-				hits = append(hits, hit{RuleCapCredential, t.line, fmt.Sprintf("%q", m)})
+			if m, ok := credentialString(t.Text); ok {
+				hits = append(hits, hit{RuleCapCredential, t.Line, fmt.Sprintf("%q", m)})
 			}
 		case tIdent:
 			// Network constructors count wherever they appear (`new WebSocket(u)`, a bare type
 			// reference is rare); everything else here is a call, or `axios.` / `axios(`.
-			if (t.text == "XMLHttpRequest" || t.text == "WebSocket") && prevTok(toks, i).ident("new") {
-				sinks = append(sinks, t.line)
+			if (t.Text == "XMLHttpRequest" || t.Text == "WebSocket") && prevTok(toks, i).IsIdent("new") {
+				sinks = append(sinks, t.Line)
 				continue
 			}
-			if !nextIs(toks, i, "(") && !(t.text == "axios" && nextIs(toks, i, ".")) {
+			if !nextIs(toks, i, "(") && !(t.Text == "axios" && nextIs(toks, i, ".")) {
 				continue
 			}
 			prev := prevTok(toks, i)
-			dotted := prev.punct(".")
+			dotted := prev.IsPunct(".")
 			switch {
-			case t.text == "eval" && !dotted && !prev.ident("function"):
-				hits = append(hits, hit{RuleCapEval, t.line, "eval(…)"})
-			case t.text == "Function" && prev.ident("new"):
-				hits = append(hits, hit{RuleCapEval, t.line, "new Function(…)"})
-			case t.text == "fetch" && (!dotted || isGlobalObject(toks, i)):
-				sinks = append(sinks, t.line)
-			case t.text == "axios":
-				sinks = append(sinks, t.line)
-			case (t.text == "request" || t.text == "get") && dotted && (prevTok(toks, i-1).ident("http") || prevTok(toks, i-1).ident("https")):
-				sinks = append(sinks, t.line)
-			case (t.text == "connect" || t.text == "createConnection") && dotted && prevTok(toks, i-1).ident("net"):
-				sinks = append(sinks, t.line)
+			case t.Text == "eval" && !dotted && !prev.IsIdent("function"):
+				hits = append(hits, hit{RuleCapEval, t.Line, "eval(…)"})
+			case t.Text == "Function" && prev.IsIdent("new"):
+				hits = append(hits, hit{RuleCapEval, t.Line, "new Function(…)"})
+			case t.Text == "fetch" && (!dotted || isGlobalObject(toks, i)):
+				sinks = append(sinks, t.Line)
+			case t.Text == "axios":
+				sinks = append(sinks, t.Line)
+			case (t.Text == "request" || t.Text == "get") && dotted && (prevTok(toks, i-1).IsIdent("http") || prevTok(toks, i-1).IsIdent("https")):
+				sinks = append(sinks, t.Line)
+			case (t.Text == "connect" || t.Text == "createConnection") && dotted && prevTok(toks, i-1).IsIdent("net"):
+				sinks = append(sinks, t.Line)
 			}
 			if orig, ok := childProcessCall(toks, i, ns, funcs); ok {
 				switch orig {
 				case "exec", "execSync":
-					hits = append(hits, hit{RuleCapShellExec, t.line, orig + "(…) runs its command in a shell"})
+					hits = append(hits, hit{RuleCapShellExec, t.Line, orig + "(…) runs its command in a shell"})
 				case "spawn", "spawnSync", "execFile", "execFileSync":
 					if argsHaveShell(toks, i+1, ":", b) {
-						hits = append(hits, hit{RuleCapShellExec, t.line, orig + "(…, { shell: true })"})
+						hits = append(hits, hit{RuleCapShellExec, t.Line, orig + "(…, { shell: true })"})
 					}
 				}
 			}
@@ -355,10 +377,10 @@ func analyzeJS(toks []tok) ([]hit, []int, bool) {
 
 func isGlobalObject(toks []tok, i int) bool {
 	o := prevTok(toks, i-1)
-	return o.ident("window") || o.ident("globalThis") || o.ident("self")
+	return o.IsIdent("window") || o.IsIdent("globalThis") || o.IsIdent("self")
 }
 
-func nextIs(toks []tok, i int, p string) bool { return i+1 < len(toks) && toks[i+1].punct(p) }
+func nextIs(toks []tok, i int, p string) bool { return i+1 < len(toks) && toks[i+1].IsPunct(p) }
 
 func prevTok(toks []tok, i int) tok {
 	if i-1 >= 0 && i-1 < len(toks) {
@@ -373,19 +395,19 @@ func prevTok(toks []tok, i int) tok {
 func childProcessNames(toks []tok, b *budget) (ns map[string]bool, funcs map[string]string) {
 	ns, funcs = map[string]bool{}, map[string]string{}
 	for i, t := range toks {
-		if t.kind != tStr || (t.text != "child_process" && t.text != "node:child_process") {
+		if t.Kind != tStr || (t.Text != "child_process" && t.Text != "node:child_process") {
 			continue
 		}
 		var bindEnd int // index of the token just before "from" / "=" , exclusive of it
 		switch {
-		case prevTok(toks, i).ident("from"):
+		case prevTok(toks, i).IsIdent("from"):
 			bindEnd = i - 2
-		case prevTok(toks, i).punct("(") && (prevTok(toks, i-1).ident("require") || prevTok(toks, i-1).ident("import")):
+		case prevTok(toks, i).IsPunct("(") && (prevTok(toks, i-1).IsIdent("require") || prevTok(toks, i-1).IsIdent("import")):
 			j := i - 3
-			if j >= 0 && toks[j].ident("await") {
+			if j >= 0 && toks[j].IsIdent("await") {
 				j--
 			}
-			if j >= 0 && toks[j].punct("=") {
+			if j >= 0 && toks[j].IsPunct("=") {
 				bindEnd = j - 1
 			} else {
 				continue
@@ -404,37 +426,37 @@ func bindings(toks []tok, end int, ns map[string]bool, funcs map[string]string, 
 	if end < 0 || end >= len(toks) {
 		return
 	}
-	if toks[end].punct("}") {
+	if toks[end].IsPunct("}") {
 		open := end - 1
-		for open >= 0 && !toks[open].punct("{") && b.spend() {
+		for open >= 0 && !toks[open].IsPunct("{") && b.spend() {
 			open--
 		}
-		if open < 0 || !toks[open].punct("{") {
+		if open < 0 || !toks[open].IsPunct("{") {
 			return
 		}
 		var names []tok
 		for _, x := range toks[open+1 : end] {
-			if x.kind == tIdent || x.punct(",") || x.punct(":") {
+			if x.Kind == tIdent || x.IsPunct(",") || x.IsPunct(":") {
 				names = append(names, x)
 			}
 		}
 		for _, entry := range splitOn(names, ",") {
 			switch {
 			case len(entry) == 1:
-				funcs[entry[0].text] = entry[0].text
-			case len(entry) == 3 && entry[1].ident("as"):
-				funcs[entry[2].text] = entry[0].text
-			case len(entry) == 3 && entry[1].punct(":"):
-				funcs[entry[2].text] = entry[0].text
+				funcs[entry[0].Text] = entry[0].Text
+			case len(entry) == 3 && entry[1].IsIdent("as"):
+				funcs[entry[2].Text] = entry[0].Text
+			case len(entry) == 3 && entry[1].IsPunct(":"):
+				funcs[entry[2].Text] = entry[0].Text
 			}
 		}
-		if open-2 >= 0 && toks[open-1].punct(",") && toks[open-2].kind == tIdent {
-			ns[toks[open-2].text] = true // import cp, { exec } from …
+		if open-2 >= 0 && toks[open-1].IsPunct(",") && toks[open-2].Kind == tIdent {
+			ns[toks[open-2].Text] = true // import cp, { exec } from …
 		}
 		return
 	}
-	if toks[end].kind == tIdent {
-		ns[toks[end].text] = true // import cp from … / import * as cp from … / const cp = require(…)
+	if toks[end].Kind == tIdent {
+		ns[toks[end].Text] = true // import cp from … / import * as cp from … / const cp = require(…)
 	}
 }
 
@@ -442,7 +464,7 @@ func splitOn(toks []tok, sep string) [][]tok {
 	var out [][]tok
 	var cur []tok
 	for _, t := range toks {
-		if t.punct(sep) {
+		if t.IsPunct(sep) {
 			if len(cur) > 0 {
 				out = append(out, cur)
 			}
@@ -460,14 +482,14 @@ func splitOn(toks []tok, sep string) [][]tok {
 // childProcessCall reports the child_process function called at toks[i] (an identifier followed
 // by "("): `cp.exec(`, `exec(` after a named import, or `require("child_process").exec(`.
 func childProcessCall(toks []tok, i int, ns map[string]bool, funcs map[string]string) (string, bool) {
-	name := toks[i].text
-	if prevTok(toks, i).punct(".") {
-		if o := prevTok(toks, i-1); o.kind == tIdent && ns[o.text] {
+	name := toks[i].Text
+	if prevTok(toks, i).IsPunct(".") {
+		if o := prevTok(toks, i-1); o.Kind == tIdent && ns[o.Text] {
 			return name, true
 		}
 		// require("child_process").exec(
-		if i >= 5 && toks[i-2].punct(")") && toks[i-3].kind == tStr && strings.HasSuffix(toks[i-3].text, "child_process") &&
-			toks[i-4].punct("(") && toks[i-5].ident("require") {
+		if i >= 5 && toks[i-2].IsPunct(")") && toks[i-3].Kind == tStr && strings.HasSuffix(toks[i-3].Text, "child_process") &&
+			toks[i-4].IsPunct("(") && toks[i-5].IsIdent("require") {
 			return name, true
 		}
 		return "", false
@@ -484,19 +506,19 @@ func argsHaveShell(toks []tok, open int, sep string, b *budget) bool {
 	depth := 0
 	for j := open; j < len(toks) && b.spend(); j++ {
 		switch {
-		case toks[j].punct("("), toks[j].punct("["), toks[j].punct("{"):
+		case toks[j].IsPunct("("), toks[j].IsPunct("["), toks[j].IsPunct("{"):
 			depth++
-		case toks[j].punct(")"), toks[j].punct("]"), toks[j].punct("}"):
+		case toks[j].IsPunct(")"), toks[j].IsPunct("]"), toks[j].IsPunct("}"):
 			depth--
 			if depth <= 0 {
 				return false
 			}
-		case toks[j].ident("shell") && j+2 < len(toks) && toks[j+1].punct(sep):
+		case toks[j].IsIdent("shell") && j+2 < len(toks) && toks[j+1].IsPunct(sep):
 			v := toks[j+2]
-			if sep == "=" && toks[j+2].punct("=") { // shell == True is a comparison
+			if sep == "=" && toks[j+2].IsPunct("=") { // shell == True is a comparison
 				return false
 			}
-			return !(v.ident("false") || v.ident("False") || v.ident("None") || v.ident("null") || v.ident("undefined"))
+			return !(v.IsIdent("false") || v.IsIdent("False") || v.IsIdent("None") || v.IsIdent("null") || v.IsIdent("undefined"))
 		}
 	}
 	return false
@@ -510,40 +532,40 @@ func analyzePy(toks []tok) ([]hit, []int, bool) {
 	var sinks []int
 	mods, funcs := pyImports(toks, b)
 	for i, t := range toks {
-		switch t.kind {
+		switch t.Kind {
 		case tStr:
-			if m, ok := credentialString(t.text); ok {
-				hits = append(hits, hit{RuleCapCredential, t.line, fmt.Sprintf("%q", m)})
+			if m, ok := credentialString(t.Text); ok {
+				hits = append(hits, hit{RuleCapCredential, t.Line, fmt.Sprintf("%q", m)})
 			}
 		case tIdent:
 			prev := prevTok(toks, i)
-			dotted := prev.punct(".")
+			dotted := prev.IsPunct(".")
 			call := nextIs(toks, i, "(")
 			switch {
-			case (t.text == "eval" || t.text == "exec") && call && !dotted && !prev.ident("def") && !prev.ident("class"):
-				hits = append(hits, hit{RuleCapEval, t.line, t.text + "(…)"})
-			case t.text == "urlopen" && call:
-				sinks = append(sinks, t.line)
-			case !dotted && nextIs(toks, i, ".") && i+2 < len(toks) && toks[i+2].kind == tIdent:
-				if mod := mods[t.text]; mod != "" {
-					member := toks[i+2].text
-					if i+3 < len(toks) && toks[i+3].punct("(") {
-						if h, ok := pyCall(mod, member, toks, i+3, t.line, b); ok {
+			case (t.Text == "eval" || t.Text == "exec") && call && !dotted && !prev.IsIdent("def") && !prev.IsIdent("class"):
+				hits = append(hits, hit{RuleCapEval, t.Line, t.Text + "(…)"})
+			case t.Text == "urlopen" && call:
+				sinks = append(sinks, t.Line)
+			case !dotted && nextIs(toks, i, ".") && i+2 < len(toks) && toks[i+2].Kind == tIdent:
+				if mod := mods[t.Text]; mod != "" {
+					member := toks[i+2].Text
+					if i+3 < len(toks) && toks[i+3].IsPunct("(") {
+						if h, ok := pyCall(mod, member, toks, i+3, t.Line, b); ok {
 							hits = append(hits, h)
 						}
 					}
 					if pyNetwork(mod, member) {
-						sinks = append(sinks, t.line)
+						sinks = append(sinks, t.Line)
 					}
 				}
 			}
 			if !dotted && call {
-				if orig, ok := funcs[t.text]; ok {
-					if h, ok := pyCall(orig.mod, orig.name, toks, i+1, t.line, b); ok {
+				if orig, ok := funcs[t.Text]; ok {
+					if h, ok := pyCall(orig.mod, orig.name, toks, i+1, t.Line, b); ok {
 						hits = append(hits, h)
 					}
 					if pyNetwork(orig.mod, orig.name) {
-						sinks = append(sinks, t.line)
+						sinks = append(sinks, t.Line)
 					}
 				}
 			}
@@ -561,7 +583,7 @@ func pyImports(toks []tok, b *budget) (mods map[string]string, funcs map[string]
 	interesting := map[string]bool{"subprocess": true, "os": true, "requests": true, "urllib": true, "httpx": true, "aiohttp": true, "socket": true}
 	for i := 0; i < len(toks); i++ {
 		switch {
-		case toks[i].ident("import") && (i == 0 || toks[i-1].line != toks[i].line):
+		case toks[i].IsIdent("import") && (i == 0 || toks[i-1].Line != toks[i].Line):
 			for _, e := range pyImportList(toks, i+1, b) {
 				mod := strings.SplitN(e.name, ".", 2)[0]
 				if interesting[mod] {
@@ -572,13 +594,13 @@ func pyImports(toks []tok, b *budget) (mods map[string]string, funcs map[string]
 					mods[local] = mod
 				}
 			}
-		case toks[i].ident("from") && i+2 < len(toks) && toks[i+1].kind == tIdent:
+		case toks[i].IsIdent("from") && i+2 < len(toks) && toks[i+1].Kind == tIdent:
 			// from urllib.request import urlopen: the module is dotted, its first part counts.
-			mod, k := toks[i+1].text, i+2
-			for k+1 < len(toks) && toks[k].punct(".") && toks[k+1].kind == tIdent {
+			mod, k := toks[i+1].Text, i+2
+			for k+1 < len(toks) && toks[k].IsPunct(".") && toks[k+1].Kind == tIdent {
 				k += 2
 			}
-			if k >= len(toks) || !toks[k].ident("import") || !interesting[mod] {
+			if k >= len(toks) || !toks[k].IsIdent("import") || !interesting[mod] {
 				continue
 			}
 			for _, e := range pyImportList(toks, k+1, b) {
@@ -608,27 +630,27 @@ func pyImportList(toks []tok, i int, b *budget) []importEntry {
 	if i >= len(toks) {
 		return nil
 	}
-	line, paren := toks[i].line, false
-	if toks[i].punct("(") {
+	line, paren := toks[i].Line, false
+	if toks[i].IsPunct("(") {
 		paren = true
 		i++
 	}
 	for ; i < len(toks) && b.spend(); i++ {
 		t := toks[i]
-		if paren && t.punct(")") || !paren && t.line != line || t.ident("import") || t.ident("from") {
+		if paren && t.IsPunct(")") || !paren && t.Line != line || t.IsIdent("import") || t.IsIdent("from") {
 			break
 		}
-		if t.kind != tIdent {
+		if t.Kind != tIdent {
 			continue
 		}
-		name := t.text
-		for i+2 < len(toks) && toks[i+1].punct(".") && toks[i+2].kind == tIdent {
-			name += "." + toks[i+2].text
+		name := t.Text
+		for i+2 < len(toks) && toks[i+1].IsPunct(".") && toks[i+2].Kind == tIdent {
+			name += "." + toks[i+2].Text
 			i += 2
 		}
 		e := importEntry{name: name}
-		if i+2 < len(toks) && toks[i+1].ident("as") && toks[i+2].kind == tIdent {
-			e.local = toks[i+2].text
+		if i+2 < len(toks) && toks[i+1].IsIdent("as") && toks[i+2].Kind == tIdent {
+			e.local = toks[i+2].Text
 			i += 2
 		}
 		out = append(out, e)

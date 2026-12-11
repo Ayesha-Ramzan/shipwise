@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Shipwise",
+          "version": "test",
+          "rules": []
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
+      "results": [],
+      "properties": {
+        "checks": {
+          "fail": 0,
+          "notChecked": 0,
+          "pass": 2,
+          "ran": 2
+        },
+        "scoreLabel": "known checks passing",
+        "scorePercentOf100": 100
+      }
+    }
+  ]
+}

@@ -114,7 +114,12 @@
       ],
       "owasp": [
         "A03:2021"
-      ]
+      ],
+      "fix": {
+        "status": "suggested",
+        "diff": "--- a/src/db.js\n+++ b/src/db.js\n@@ -12,1 +12,1 @@\n-  db.query(\"SELECT * FROM users WHERE id = \" + id);\n+  db.query(\"SELECT * FROM users WHERE id = ?\", [id]);\n",
+        "note": "use a parameterized query"
+      }
     },
     {
       "id": "gitleaks|aws-key|.env:3",
@@ -128,6 +133,9 @@
       "location": {
         "file": ".env",
         "line": 3
+      },
+      "fix": {
+        "status": "manual"
       }
     },
     {
@@ -148,6 +156,9 @@
         "package": "lodash",
         "from": "4.17.20",
         "to": "4.17.21"
+      },
+      "fix": {
+        "status": "suggested"
       }
     }
   ],

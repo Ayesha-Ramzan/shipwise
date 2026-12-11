@@ -111,7 +111,7 @@ func TestScan(t *testing.T) {
 			code:     1,
 			inStdout: []string{`"schema_version": 1`, `"label": "known checks passing"`, `"severity": "high"`},
 		},
-		{name: "bad format", args: []string{"--format", "xml", dir}, code: 2, inStderr: "--format must be terminal or json"},
+		{name: "bad format", args: []string{"--format", "xml", dir}, code: 2, inStderr: "--format must be terminal, json, html or sarif"},
 		{name: "unwritable output", args: []string{"--output", filepath.Join(dir, "nope", "r.json"), dir}, code: 2, inStderr: "cannot write report"},
 		{name: "bad timeout", args: []string{"--timeout", "0s", dir}, code: 2, inStderr: "must be positive"},
 	}

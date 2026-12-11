@@ -307,9 +307,9 @@ func TestCheckCapabilitiesWalk(t *testing.T) {
 		}
 	}
 
-	// An empty server folder passes (it has no code to be dangerous), never not_checked.
+	// An empty server folder has no supported code to check.
 	empty, err := CheckCapabilities(t.TempDir())
-	if err != nil || empty.Status != engine.StatusPass || len(empty.Findings) != 0 {
+	if err != nil || empty.Status != engine.StatusNotChecked || len(empty.Findings) != 0 {
 		t.Fatalf("empty folder: %+v %v", empty, err)
 	}
 	if _, err := CheckCapabilities(filepath.Join(dir, "does-not-exist")); err == nil {
@@ -335,36 +335,5 @@ func TestCapabilityDedupesWithSemgrep(t *testing.T) {
 	got := engine.Dedupe(all)
 	if len(got) != len(res.Findings) {
 		t.Fatalf("dedupe left %d findings, want %d", len(got), len(res.Findings))
-	}
-}
-
-func TestLexers(t *testing.T) {
-	js := lexJS("a = /[/\"]+/g; b = x / y; c = `t ${ f(\"s\") } u`; // tail \"\n d")
-	var got []string
-	for _, tk := range js {
-		got = append(got, tk.text)
-	}
-	want := []string{"a", "=", "/regex/", ";", "b", "=", "x", "/", "y", ";", "c", "=", "t ", "f", "(", "s", ")", " u", ";", "d"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("js tokens = %q\nwant        %q", got, want)
-	}
-	if js[len(js)-1].line != 2 {
-		t.Errorf("line after comment = %d", js[len(js)-1].line)
-	}
-	py := lexPy("x = rb'a\\'b' + '''m\nn''' # c 'q'\ny = f\"{a}\"")
-	got = nil
-	for _, tk := range py {
-		got = append(got, tk.text)
-	}
-	if want := []string{"x", "=", "a\\'b", "+", "m\nn", "y", "=", "{a}"}; !slices.Equal(got, want) {
-		t.Fatalf("py tokens = %q, want %q", got, want)
-	}
-	if py[len(py)-1].line != 3 {
-		t.Errorf("py line = %d", py[len(py)-1].line)
-	}
-	// An unterminated string ends at the line break instead of eating the file.
-	// (FuzzCheckSource below covers hostile input.)
-	if toks := lexJS("a = 'oops\nb = 1"); toks[len(toks)-3].text != "b" {
-		t.Errorf("unterminated string swallowed the next line: %v", toks)
 	}
 }

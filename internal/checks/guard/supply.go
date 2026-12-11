@@ -283,6 +283,7 @@ func guardFinding(rule string, sev engine.Severity, loc engine.Location, s Serve
 		Severity: sev,
 		Category: engine.CategorySecurity,
 		Location: loc,
+		Subject:  s.Label(),
 		CWE:      []string{cwe},
 	}
 }

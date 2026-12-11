@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,16 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+// Default-suite guard for #45 (the real check is TestGoBuildWritesNothing under -tags slow): the
+// build step must discard its output (-o os.DevNull), and must not run a bare `go build`.
+func TestGoBuildArgvDiscardsOutput(t *testing.T) {
+	argv := goSuite{}.build(nil).argv
+	want := []string{"go", "build", "-o", os.DevNull, "./..."}
+	if !slices.Equal(argv, want) {
+		t.Fatalf("go build argv = %v, want %v", argv, want)
+	}
+}
+
 func TestVerifyNoSuiteAndCancel(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{"index.html": "<p>hi</p>\n"})
@@ -264,5 +275,8 @@ func TestMain(m *testing.M) {
 	// Keep go's build cache out of the user's real one and off the network in temp modules.
 	os.Setenv("GOFLAGS", "-mod=mod")
 	os.Setenv("GOPROXY", "off")
-	os.Exit(m.Run())
+	cleanup := installTestGo() // fake go by default, the real one with -tags slow
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
