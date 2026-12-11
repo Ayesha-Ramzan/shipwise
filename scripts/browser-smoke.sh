@@ -32,4 +32,9 @@ SHIPWISE_USE_PATH_TOOLS=0 "$work/shipwise" registry build --list "$work/list.jso
 cd "$here/e2e/browser"
 # Every generated report page is self-contained too: the goldens cover the empty, all-pass,
 # before/after and compare views without running a scan for each.
-node smoke.mjs "$work/scan.html" "$work/site/index.html" "$here"/internal/report/testdata/*.html
+# BROWSER_SMOKE_UPDATE=1 rewrites the visual baselines instead of comparing.
+update=""
+if [ "${BROWSER_SMOKE_UPDATE:-}" = "1" ]; then
+	update="--update"
+fi
+node smoke.mjs $update "$work/scan.html" "$work/site/index.html" "$here"/internal/report/testdata/*.html

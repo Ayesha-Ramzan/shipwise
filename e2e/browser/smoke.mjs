@@ -10,16 +10,40 @@ import { chromium } from "playwright";
 import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
+import pixelmatch from "pixelmatch";
+import { PNG } from "pngjs";
 
-const files = process.argv.slice(2);
+// --update rewrites the visual baselines instead of comparing against them.
+const update = process.argv.includes("--update");
+const files = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 if (files.length === 0) {
-  console.error("usage: node smoke.mjs page.html...");
+  console.error("usage: node smoke.mjs [--update] page.html...");
   process.exit(2);
 }
 const outDir = path.join(import.meta.dirname, "out");
+const baseDir = path.join(import.meta.dirname, "baselines");
 fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(baseDir, { recursive: true });
 
 const browser = await chromium.launch();
+
+// comparePngs returns the number of differing pixels when a baseline changed beyond the
+// tolerance (0.5% of the page, at least 100 pixels, for small font-rendering differences), and
+// writes out/diff-<name> for a look. It returns 0 when the images match well enough.
+function comparePngs(before, after, name) {
+  const a = PNG.sync.read(before);
+  const b = PNG.sync.read(after);
+  if (a.width !== b.width || a.height !== b.height) {
+    return Infinity;
+  }
+  const diff = new PNG({ width: a.width, height: a.height });
+  const n = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.1 });
+  if (n <= Math.max(100, a.width * a.height * 0.005)) {
+    return 0;
+  }
+  fs.writeFileSync(path.join(outDir, "diff-" + name), PNG.sync.write(diff));
+  return n;
+}
 let failed = 0;
 for (const file of files) {
   const abs = path.resolve(file);
@@ -65,9 +89,21 @@ for (const file of files) {
     }
   }
 
-  const shot = path.join(outDir, path.basename(abs).replace(/\.html?$/, "") + ".png");
-  await page.screenshot({ path: shot, fullPage: true });
+  const name = path.basename(abs).replace(/\.html?$/, "") + ".png";
+  const shot = path.join(outDir, name);
+  const baseline = path.join(baseDir, name);
+  const image = await page.screenshot({ fullPage: true });
+  fs.writeFileSync(shot, image);
   await page.close();
+  if (update) {
+    fs.writeFileSync(baseline, image);
+  } else if (!fs.existsSync(baseline)) {
+    fs.writeFileSync(baseline, image);
+    console.log(`     new visual baseline: ${path.relative(process.cwd(), baseline)}`);
+  } else {
+    const changed = comparePngs(fs.readFileSync(baseline), image, name);
+    if (changed) problems.push(`visual change (${changed} pixels differ); run with --update if intended`);
+  }
   if (problems.length) {
     failed++;
     console.error(`FAIL ${file}`);
