@@ -7,6 +7,9 @@ updated: 2026-12-11
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-11: Phase 4 (Guard) complete: G6 field test written up (`kb/guard-field-test.md`), G7 `--live` sandboxed `tools/list` (Linux user/mount/net namespaces: read-only project, temp HOME, no network; never calls a tool), and tool shadowing now uses real tool names extracted from source/`tools.json` instead of the placeholder.
+- 2026-12-11: cross-layer checks added (`crosslayer.New()`): frontend API calls vs backend routes, SQL tables vs schema. Phase 5 now only lacks live API/browser smoke tests.
+- 2026-12-11: release tooling verified locally: all six goreleaser targets cross-build and `scripts/test-install.sh` passes 26/26. Nothing is published yet.
 - 2026-12-11: main pushed to `4af4e28` (origin in sync). Report PR #56 merged; #42 (slow tag, `go test ./...` 7 s) and #54 (`test`/`explain`/`review`/`deploy`) closed with evidence. No open issues or PRs.
 - 2026-12-11: fixed the HTML/SARIF merge fallout on main: duplicate `dateOf`, gofmt in `report.go`, and a page template that had lost an `{{end}}`, a `</th>`, the `</footer>` and the "that ran" wording (the report goldens caught it). Also merged the remote `removePartialSnapshotFile` fix + Guard field-test record.
 - 2026-12-09: #48 qa fix e2e + go build no longer writes into the project (closes #34, #45). #49 built-in Guard capability/exfil checks (closes #43). #4 closed (stale).
@@ -19,9 +22,8 @@ updated: 2026-12-11
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## Verification and remaining scope
-- 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s).
-- Guard G6 needs a completed field-test record (record now in `kb/guard-field-test.md`). G7 needs a sandboxed live tool listing. Config shadowing still needs tool-list extraction.
-- Phase 5 still needs cross-layer checks and live API/browser smoke tests. Phase 6 still needs release publication and marketplace listings. Phase 7 needs the public registry and disclosure workflow.
+- 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s); self-scan finds nothing.
+- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (needs a browser/Playwright and running servers), Phase 6 release publication (tag + publish the draft) and marketplace listings, Phase 7 Guard public registry and disclosure workflow (needs hosting and a policy decision), and the license choice.
 - Module worktrees under `.claude/worktrees/` are kept for the next session; core and qa have uncommitted work there.
 
 ## Open owner decisions
