@@ -30,4 +30,6 @@ EOF
 SHIPWISE_USE_PATH_TOOLS=0 "$work/shipwise" registry build --list "$work/list.json" --out "$work/site" >/dev/null
 
 cd "$here/e2e/browser"
-node smoke.mjs "$work/scan.html" "$work/site/index.html"
+# Every generated report page is self-contained too: the goldens cover the empty, all-pass,
+# before/after and compare views without running a scan for each.
+node smoke.mjs "$work/scan.html" "$work/site/index.html" "$here"/internal/report/testdata/*.html
