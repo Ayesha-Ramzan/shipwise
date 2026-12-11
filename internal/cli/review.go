@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -19,40 +21,164 @@ type lineSpan struct{ start, count int }
 var hunkLines = regexp.MustCompile(`(?m)^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,([0-9]+))? @@`)
 
 func reviewResults(ctx context.Context, p engine.Project, scanners []engine.Scanner, timeout time.Duration, base string) []engine.Result {
-	gitCtx, cancel := context.WithTimeout(ctx, timeout)
+	prepareCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	changed, err := changedLines(gitCtx, p.Root, base)
+	changed, err := changedLines(prepareCtx, p.Root, base)
 	if err != nil {
 		return []engine.Result{{Tool: "git diff", Status: engine.StatusNotChecked, Reason: err.Error()}}
 	}
 	if len(changed) == 0 {
 		return []engine.Result{{Tool: "git diff", Status: engine.StatusNotChecked, Reason: "no added or modified lines in tracked files"}}
 	}
-	results := engine.RunWithTimeout(ctx, p, scanners, timeout)
-	for i := range results {
-		r := &results[i]
-		hadFindings := len(r.Findings) > 0
-		r.Findings = slices.DeleteFunc(slices.Clone(r.Findings), func(f engine.Finding) bool {
-			file := f.Location.File
-			if filepath.IsAbs(file) {
-				rel, err := filepath.Rel(p.Root, file)
-				if err != nil {
-					return true
-				}
-				file = rel
-			}
-			for _, span := range changed[filepath.ToSlash(filepath.Clean(file))] {
-				if f.Location.Line >= span.start && f.Location.Line-span.start < span.count {
-					return false
-				}
-			}
-			return true
-		})
-		if r.Status == engine.StatusFail && hadFindings && len(r.Findings) == 0 {
-			r.Status = engine.StatusPass
+	dir, err := os.MkdirTemp("", "shipwise-review-")
+	if err != nil {
+		return []engine.Result{reviewCoverage("cannot create review snapshot: " + err.Error())}
+	}
+	defer os.RemoveAll(dir)
+	root, err := os.OpenRoot(p.Root)
+	if err != nil {
+		return []engine.Result{reviewCoverage("cannot open worktree: " + err.Error())}
+	}
+	defer root.Close()
+	var results []engine.Result
+	for _, file := range slices.Sorted(mapKeys(changed)) {
+		if err := prepareCtx.Err(); err != nil {
+			return append(results, reviewCoverage("review snapshot interrupted: "+err.Error()))
+		}
+		if err := snapshotReviewFile(root, dir, file); err != nil {
+			results = append(results, reviewCoverage(fmt.Sprintf("cannot include %q: %v", file, err)))
+			delete(changed, file)
 		}
 	}
+	if len(changed) == 0 {
+		return results
+	}
+	snapshot := p
+	snapshot.Root = dir
+	reviewScanners := make([]engine.Scanner, 0, len(scanners))
+	for _, scanner := range scanners {
+		s := reviewScanner{Scanner: scanner, project: p, lines: changed}
+		if limited, ok := scanner.(interface{ ReviewLimitation() string }); ok {
+			s.limitation = limited.ReviewLimitation()
+		}
+		reviewScanners = append(reviewScanners, s)
+	}
+	results = append(results, engine.RunWithTimeout(ctx, snapshot, reviewScanners, timeout)...)
 	return results
+}
+
+func reviewCoverage(reason string) engine.Result {
+	return engine.Result{Tool: "review snapshot", Status: engine.StatusNotChecked, Reason: reason}
+}
+
+func mapKeys(m map[string][]lineSpan) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for key := range m {
+			if !yield(key) {
+				return
+			}
+		}
+	}
+}
+
+func snapshotReviewFile(root *os.Root, snapshot, name string) error {
+	relative, err := filepath.Localize(name)
+	if err != nil {
+		return err
+	}
+	info, err := root.Lstat(relative)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("only regular files can be copied")
+	}
+	src, err := root.Open(relative)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	opened, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, opened) {
+		return fmt.Errorf("file changed while preparing review")
+	}
+	file := filepath.Join(snapshot, relative)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	dst, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(dst, src)
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil {
+		// Abort the snapshot if partial content cannot be removed.
+		return removePartialSnapshotFile(file, copyErr, closeErr)
+	}
+	return nil
+}
+
+// removePartialSnapshotFile removes a partially written snapshot file and returns
+// a combined error describing why the write failed.
+func removePartialSnapshotFile(file string, copyErr, closeErr error) error {
+	_ = os.Remove(file)
+	var parts []string
+	if copyErr != nil {
+		parts = append(parts, copyErr.Error())
+	}
+	if closeErr != nil {
+		parts = append(parts, closeErr.Error())
+	}
+	return fmt.Errorf("snapshot write failed: %s", strings.Join(parts, "; "))
+}
+
+type reviewScanner struct {
+	engine.Scanner
+	project    engine.Project
+	lines      map[string][]lineSpan
+	limitation string
+}
+
+func (s reviewScanner) Applies(snapshot engine.Project) bool {
+	if s.limitation != "" {
+		return s.Scanner.Applies(s.project)
+	}
+	return s.Scanner.Applies(snapshot)
+}
+
+func (s reviewScanner) Scan(ctx context.Context, snapshot engine.Project) engine.Result {
+	if s.limitation != "" {
+		return engine.Result{Tool: s.Name(), Status: engine.StatusNotChecked, Reason: s.limitation}
+	}
+	r := s.Scanner.Scan(ctx, snapshot)
+	original := r.Findings
+	r.Findings = make([]engine.Finding, 0, len(original))
+	for _, f := range original {
+		file := f.Location.File
+		if filepath.IsAbs(file) {
+			relative, err := filepath.Rel(snapshot.Root, file)
+			if err != nil {
+				continue
+			}
+			file = relative
+		}
+		file = filepath.ToSlash(filepath.Clean(file))
+		for _, span := range s.lines[file] {
+			if f.Location.Line >= span.start && f.Location.Line-span.start < span.count {
+				f.Location.File = file
+				r.Findings = append(r.Findings, f)
+				break
+			}
+		}
+	}
+	if r.Status == engine.StatusFail && len(original) != 0 && len(r.Findings) == 0 {
+		r.Status = engine.StatusPass
+	}
+	return r
 }
 
 // Use NUL-delimited filenames for arbitrary Git paths. Read each file's hunk headers
