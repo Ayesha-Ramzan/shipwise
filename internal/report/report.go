@@ -1,6 +1,3 @@
-// Package report turns a scan's results into what the user reads: a terminal report and a stable
-// JSON document. Both are rendered from one view model (Report), so the two formats can never
-// disagree about the facts.
 package report
 
 import (
@@ -30,7 +27,7 @@ type Options struct {
 	// fix status itself, so it does not import fixproof; the caller passes the facts in.
 	Fixes map[string]Fix
 	// ToolVersion is recorded in SARIF (tool.driver.version); empty omits it.
-	ToolVersion  string
+	ToolVersion string
 	GuardServers []GuardServer
 }
 

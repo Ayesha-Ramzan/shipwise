@@ -31,7 +31,6 @@ type Diff struct {
 	NotChecked []engine.Skipped `json:"not_checked"` // in the after scan
 }
 
-// Compare matches exact IDs first, then pairs equivalent findings whose source lines moved.
 func Compare(before, after Report) Diff {
 	d := Diff{
 		Project:      after.Project,
@@ -55,6 +54,10 @@ func Compare(before, after Report) Diff {
 	for _, f := range after.Findings {
 		afterIDs[f.ID] = true
 	}
+
+	// Compare builds the Diff. Findings are matched by ID (tool + rule + location), so a fix that moves
+	// code to another line shows the old finding as fixed and the same problem as new. That is a
+	// limit of line-based IDs, and it errs towards showing more, never towards hiding a problem.
 	type key struct{ tool, rule, file, title string }
 	group := func(f Finding) key { return key{f.Tool, f.RuleID, f.Location.File, f.Title} }
 	moved := map[key][]int{}
@@ -65,6 +68,7 @@ func Compare(before, after Report) Diff {
 		}
 	}
 	matched := make([]bool, len(after.Findings))
+
 	// A tool counts as having run again only if it ended pass or fail in the after scan.
 	ran := map[string]bool{}
 	for _, c := range after.Checks {
@@ -77,6 +81,7 @@ func Compare(before, after Report) Diff {
 		k := group(f)
 		switch {
 		case afterIDs[f.ID]:
+			// finding still present in after scan
 		case len(moved[k]) != 0:
 			i := moved[k][0]
 			moved[k] = moved[k][1:]
