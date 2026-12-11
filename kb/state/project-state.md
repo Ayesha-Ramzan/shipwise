@@ -7,6 +7,7 @@ updated: 2026-12-11
 # Project state (orchestrator-edited; keep under 60 lines)
 
 ## Done
+- 2026-12-11: Guard registry code and disclosure policy started: `shipwise registry build` scans a package list with the Guard checks and writes a static JSON + HTML registry; a critical finding is withheld for a 30-day hold (no grade, counts or severities on the page) and cleared at once when fixed. Starter list `registry/packages.json` (the five field-tested servers), policy in `registry/README.md`. Only hosting/publication is left.
 - 2026-12-11: Phase 4 (Guard) complete: G6 field test written up (`kb/guard-field-test.md`), G7 `--live` sandboxed `tools/list` (Linux user/mount/net namespaces: read-only project, temp HOME, no network; never calls a tool), and tool shadowing now uses real tool names extracted from source/`tools.json` instead of the placeholder.
 - 2026-12-11: cross-layer checks added (`crosslayer.New()`): frontend API calls vs backend routes, SQL tables vs schema. Phase 5 now only lacks live API/browser smoke tests.
 - 2026-12-11: release tooling verified locally: all six goreleaser targets cross-build and `scripts/test-install.sh` passes 26/26. Nothing is published yet.
@@ -23,7 +24,7 @@ updated: 2026-12-11
 
 ## Verification and remaining scope
 - 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s); self-scan finds nothing.
-- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (needs a browser/Playwright and running servers), Phase 6 release publication (tag + publish the draft) and marketplace listings, Phase 7 Guard public registry and disclosure workflow (needs hosting and a policy decision), and the license choice.
+- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (needs a browser/Playwright and running servers), Phase 6 release publication (tag + publish the draft) and marketplace listings, Phase 7 registry hosting (the generator and policy are in the repo), and the license choice.
 - Module worktrees under `.claude/worktrees/` are kept for the next session; core and qa have uncommitted work there.
 
 ## Open owner decisions

@@ -40,6 +40,9 @@ Commands:
                 it; with no target, the configs of this project and user (--online, --live, --format)
   guard lock [path]
                 record a reviewed tools.json for change detection
+  registry build
+                scan a package list and write the Guard registry page
+                (--list packages.json --out dir [--online] [--hold-days 30])
   mcp           run the MCP server on stdin/stdout for coding agents (--root dir, repeatable)
   init          connect Shipwise to your coding agents: MCP config, skills, rules (--dry-run, --yes)
   version       print the version
@@ -87,6 +90,10 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		return Guard(ctx, args[1:], DefaultGuardDeps(), stdout, stderr)
+	case "registry":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return Registry(ctx, args[1:], DefaultRegistryDeps(), stdout, stderr)
 	case "mcp":
 		// The protocol owns stdin/stdout; mcp.Main logs to stderr only.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

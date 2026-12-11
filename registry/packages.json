@@ -1,0 +1,7 @@
+[
+  {"package": "npm:@modelcontextprotocol/server-filesystem@2.4.2"},
+  {"package": "npm:@modelcontextprotocol/server-memory@2.2.3"},
+  {"package": "npm:@modelcontextprotocol/server-sequential-thinking@2.2.1"},
+  {"package": "pypi:mcp-server-time@2026.12.5"},
+  {"package": "pypi:mcp-server-fetch@2026.12.5"}
+]
