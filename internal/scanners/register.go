@@ -1,6 +1,7 @@
 package scanners
 
 import (
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/crosslayer"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/deploy"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/web"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
@@ -25,5 +26,6 @@ func All() []engine.Scanner {
 		NewRuff(),
 		deploy.New(),
 		web.New(),
+		crosslayer.New(),
 	}
 }
