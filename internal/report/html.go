@@ -89,7 +89,7 @@ const htmlTemplates = `
 <p class="muted">Gone from the report, but the check that found them did not run again, so they are not counted as fixed.</p>
 <ul class="plain">{{range .NotConfirmed}}<li><code>{{.Location}}</code> {{.Title}} <span class="muted">({{.Tool}})</span></li>{{end}}</ul>
 </section>
-{{if .ShowManual}}<section>
+{{end}}{{if .ShowManual}}<section>
 <h2>Manual items ({{len .Manual}})</h2>
 {{if not .Manual}}<p>none — every open finding has a suggested or applied fix</p>{{end}}<ul class="plain">{{range .Manual}}<li><span class="sev {{.Severity}}">{{upper .Severity}}</span> <code>{{.Location}}</code> {{.Title}}<br><span class="muted">{{orMissing .Solution "no solution described by the tool"}}</span></li>{{end}}</ul>
 </section>
@@ -102,12 +102,13 @@ const htmlTemplates = `
 <footer>
 {{range .Footer}}<div>{{.}}</div>
 {{end}}<div>Score means the share of the checks Shipwise knows about that passed. A check that did not run counts as not passing.</div>
+</footer>
 </body>
 </html>
 {{end}}
 
 {{define "score"}}{{if not .HasScore}}<p>not available — no check ran, so nothing was checked</p>{{else}}<table>
-<thead><tr><th>Area</th>{{if .HasBefore}}<th>Before{{end}}<th>{{if .HasBefore}}After{{else}}Score{{end}}</th><th></th><th>Checks</th></tr></thead>
+<thead><tr><th>Area</th>{{if .HasBefore}}<th>Before</th>{{end}}<th>{{if .HasBefore}}After{{else}}Score{{end}}</th><th></th><th>Checks</th></tr></thead>
 <tbody>
 {{range .Rows}}<tr><td>{{.Name}}</td>{{if $.HasBefore}}<td class="num">{{.Before}}</td>{{end}}<td class="num">{{.After}}</td><td>{{if .HasValue}}<progress max="100" value="{{.Value}}">{{.After}}</progress>{{end}}</td><td class="muted">{{.Counts}}</td></tr>
 {{end}}</tbody>
@@ -230,7 +231,7 @@ func WriteHTML(w io.Writer, p engine.Project, results []engine.Result, card engi
 		Rows: scoreRows(r.Score), NotChecked: r.NotChecked, NoChecks: r.Score.Overall.Total == 0, GuardServers: r.GuardServers,
 		Footer: []string{fmt.Sprintf("Checks: %d ran · %d pass · %d fail · %d not checked", r.Summary.Ran, r.Summary.Pass, r.Summary.Fail, r.Summary.NotChecked)},
 	}
-	empty := "none reported by the checks that runs"
+	empty := "none reported by the checks that ran"
 	if r.Summary.Ran == 0 {
 		empty = "none reported — but no check ran, so this means nothing"
 	}
