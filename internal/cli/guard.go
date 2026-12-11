@@ -33,6 +33,7 @@ type GuardDeps struct {
 	ResolvePath    func(string) (string, error) // optional restriction for config and script paths
 	ProjectOnly    bool
 	InspectArchive func(context.Context, string, string) error
+	LiveList       liveListFunc // starts a server in the sandbox; --live only
 }
 
 // DefaultGuardDeps are the real ones.
@@ -70,15 +71,17 @@ type guardServer struct {
 }
 
 type guardRun struct {
-	ctx     context.Context
-	deps    GuardDeps
-	timeout time.Duration
-	home    string
-	results []engine.Result
-	listed  []string // configs found, for the header
-	servers []guardServer
-	folders []folderTarget
-	seen    map[string]bool
+	ctx       context.Context
+	deps      GuardDeps
+	timeout   time.Duration
+	home      string
+	results   []engine.Result
+	listed    []string // configs found, for the header
+	servers   []guardServer
+	folders   []folderTarget
+	seen      map[string]bool
+	live      bool                // --live: start each stdio server once for tools/list
+	liveTools map[string][]string // tool names from the live listings, by server name
 }
 
 // Guard implements `shipwise guard [target]`. It reads configs and source text, runs the Guard
@@ -92,6 +95,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 	format := fs.String("format", "terminal", "report format: terminal, json, html or sarif")
 	output := fs.String("output", "", "write the report to this file instead of stdout")
 	online := fs.Bool("online", false, "allow package metadata and source archive downloads (sends target names only)")
+	live := fs.Bool("live", false, "start each configured stdio server once in a sandbox (no network, read-only project) to list its tools; never calls a tool (Linux)")
 	timeout := fs.Duration("timeout", engine.DefaultTimeout, "per-check time limit; a check that runs longer is reported as not checked")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -112,7 +116,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 		return ExitUsage
 	}
 	deps.Registry.Online = *online
-	g := &guardRun{ctx: ctx, deps: deps, timeout: *timeout, seen: map[string]bool{}}
+	g := &guardRun{ctx: ctx, deps: deps, timeout: *timeout, seen: map[string]bool{}, live: *live}
 	g.home, _ = deps.Home()
 
 	getwd := deps.Getwd
@@ -326,6 +330,7 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 			Categories: []engine.Category{engine.CategorySecurity},
 		})
 	}
+	g.checkLive()
 	if len(g.servers) > 1 {
 		g.toolShadowing()
 	}
@@ -346,17 +351,21 @@ func (g *guardRun) toolShadowing() {
 		}
 		seen[key] = true
 		entries = append(entries, s.entry)
-		if s.dir == "" {
+		live := g.liveTools[s.entry.Name]
+		var names []string
+		if s.dir != "" {
+			var notes []string
+			names, notes = guard.ToolNames(s.dir)
+			unknown = append(unknown, notes...)
+		} else if len(live) == 0 {
 			unknown = append(unknown, s.entry.Label()+": its code is not local, so its tool names are unknown")
 			continue
 		}
-		names, notes := guard.ToolNames(s.dir)
-		unknown = append(unknown, notes...)
-		if len(names) == 0 {
+		if len(names) == 0 && len(live) == 0 {
 			unknown = append(unknown, s.entry.Label()+": no tool names found in its source")
 			continue
 		}
-		tools[s.entry.Name] = append(tools[s.entry.Name], names...)
+		tools[s.entry.Name] = append(append(tools[s.entry.Name], names...), live...)
 	}
 	r := result("guard-tool-shadowing", guard.CheckToolShadowing(entries, tools), unknown, engine.CategorySecurity)
 	g.results = append(g.results, r)

@@ -37,7 +37,7 @@ Commands:
                 (--patch file.diff [--finding ID] [--yes] [--quick|--deep] [--recover])
   guard [target]
                 check an agent config, or a local MCP server or skill folder, before you trust
-                it; with no target, the configs of this project and user (--online, --format)
+                it; with no target, the configs of this project and user (--online, --live, --format)
   guard lock [path]
                 record a reviewed tools.json for change detection
   mcp           run the MCP server on stdin/stdout for coding agents (--root dir, repeatable)
@@ -51,6 +51,10 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
+	}
+	if args[0] == sandboxCommand {
+		// Internal: `guard --live` re-executes this binary as the sandbox helper.
+		return guardSandboxExec(stderr)
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
