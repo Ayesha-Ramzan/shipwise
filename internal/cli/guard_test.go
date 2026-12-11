@@ -152,8 +152,11 @@ func TestGuardConfigPlanted(t *testing.T) {
 			t.Errorf("pinned %s reported as unpinned", pinned)
 		}
 	}
-	if s := status(js, "guard-tool-shadowing"); s != "not_checked" {
-		t.Errorf("tool shadowing = %q, want not_checked (never pass)", s)
+	if s := status(js, "guard-tool-shadowing"); s != "fail" {
+		t.Errorf("tool shadowing = %q, want fail (search_notes is registered by notes-a and notes-b)", s)
+	}
+	if n := countRule(js, "guard/config-tool-shadowing", `"search_notes"`); n != 1 {
+		t.Errorf("want one tool-shadowing finding for search_notes, got %d\n%s", n, term)
 	}
 	if s := status(js, "guard-package-age"); s != "not_checked" {
 		t.Errorf("package age offline = %q, want not_checked", s)

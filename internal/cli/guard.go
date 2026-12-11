@@ -309,13 +309,6 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 		return
 	}
 	g.packageAge()
-	if len(g.servers) > 1 {
-		shadowing := result("guard-tool-shadowing", nil, []string{"tool lists need static extraction, planned"}, engine.CategorySecurity)
-		g.results = append(g.results, shadowing)
-		for i := range g.servers {
-			g.servers[i].checks = append(g.servers[i].checks, shadowing)
-		}
-	}
 	var unchecked []string
 	for i := range g.servers {
 		s := &g.servers[i]
@@ -332,6 +325,43 @@ func (g *guardRun) checkConfigs(cfgs []configFile) {
 			Reason:     "server code not checked for " + strings.Join(unchecked, "; "),
 			Categories: []engine.Category{engine.CategorySecurity},
 		})
+	}
+	if len(g.servers) > 1 {
+		g.toolShadowing()
+	}
+}
+
+// toolShadowing compares the tool names of all configured servers. The names come from each
+// server's source and reviewed tools.json; a server whose names are unknown is reported as not
+// checked, never as having no tools. The same server listed in two configs is compared once.
+func (g *guardRun) toolShadowing() {
+	var entries []guard.ServerEntry
+	tools := map[string][]string{}
+	seen := map[string]bool{}
+	var unknown []string
+	for _, s := range g.servers {
+		key := s.entry.Name + "\x00" + s.entry.Command + "\x00" + strings.Join(s.entry.Args, "\x00") + "\x00" + s.entry.URL
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		entries = append(entries, s.entry)
+		if s.dir == "" {
+			unknown = append(unknown, s.entry.Label()+": its code is not local, so its tool names are unknown")
+			continue
+		}
+		names, notes := guard.ToolNames(s.dir)
+		unknown = append(unknown, notes...)
+		if len(names) == 0 {
+			unknown = append(unknown, s.entry.Label()+": no tool names found in its source")
+			continue
+		}
+		tools[s.entry.Name] = append(tools[s.entry.Name], names...)
+	}
+	r := result("guard-tool-shadowing", guard.CheckToolShadowing(entries, tools), unknown, engine.CategorySecurity)
+	g.results = append(g.results, r)
+	for i := range g.servers {
+		g.servers[i].checks = append(g.servers[i].checks, r)
 	}
 }
 
