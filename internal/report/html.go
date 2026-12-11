@@ -271,11 +271,3 @@ func WriteCompareHTML(w io.Writer, d Diff, _ Options) error {
 	}
 	return renderHTML(w, pg)
 }
-
-// dateOf keeps the YYYY-MM-DD part of an RFC 3339 timestamp.
-func dateOf(ts string) string {
-	if len(ts) >= 10 {
-		return ts[:10]
-	}
-	return ts
-}

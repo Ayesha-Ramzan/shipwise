@@ -27,7 +27,7 @@ type Options struct {
 	// fix status itself, so it does not import fixproof; the caller passes the facts in.
 	Fixes map[string]Fix
 	// ToolVersion is recorded in SARIF (tool.driver.version); empty omits it.
-	ToolVersion string
+	ToolVersion  string
 	GuardServers []GuardServer
 }
 
