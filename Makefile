@@ -2,7 +2,7 @@
 GO ?= go
 BIN := bin/shipwise
 
-.PHONY: build test e2e lint self-scan install-test clean
+.PHONY: build test e2e lint self-scan install-test browser-smoke clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/shipwise
@@ -27,6 +27,10 @@ self-scan:
 
 install-test:
 	sh scripts/test-install.sh
+
+# Loads the generated HTML (scan report, registry) in headless Chromium; see e2e/browser/README.md.
+browser-smoke:
+	sh scripts/browser-smoke.sh
 
 clean:
 	rm -rf bin

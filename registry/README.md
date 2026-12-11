@@ -1,7 +1,8 @@
 # Shipwise Guard registry
 
 A static page of Guard grades for public MCP servers and skills, built by
-`shipwise registry build`. The output (`site/`) is generated, not committed.
+`shipwise registry build` and used locally (owner decision 2026-12-11: no hosting -
+everyone runs it on their own machine). The output (`site/`) is generated, not committed.
 
 ```sh
 shipwise registry build --list registry/packages.json --out registry/site --online

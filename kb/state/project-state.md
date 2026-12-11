@@ -24,7 +24,7 @@ updated: 2026-12-11
 
 ## Verification and remaining scope
 - 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s); self-scan finds nothing.
-- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (needs a browser/Playwright and running servers), Phase 6 release publication (tag + publish the draft) and marketplace listings, Phase 7 registry hosting (the generator and policy are in the repo), and the license choice.
+- Blocked on the owner or external accounts (cannot be finished in the repo): Phase 5 live API/browser smoke tests (a browser tool is not available in every session; Playwright covers it), Phase 6 release publication (tag + publish the draft) and marketplace listings, and the license choice. The Guard registry is local-only by the owner's 2026-12-11 decision (no hosting).
 - Module worktrees under `.claude/worktrees/` are kept for the next session; core and qa have uncommitted work there.
 
 ## Open owner decisions
