@@ -6,6 +6,10 @@ A free, lightweight, single-binary toolkit that finds and fixes bugs and securit
 
 See [PLAN.md](PLAN.md) for the roadmap and [project state](kb/state/project-state.md) for the latest implementation and verification status.
 
+## Preview
+
+![Shipwise sample HTML report with passing checks and a findings summary](e2e/browser/baselines/all_pass.png)
+
 ## Install
 
 Download the archive for your platform from the [latest release](https://github.com/Ayesha-Ramzan/shipwise/releases/latest) and verify it against `checksums.txt`, or on Linux and macOS:
