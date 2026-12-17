@@ -7,19 +7,11 @@ description: Fix one Shipwise finding with proof - explain it, propose the small
 
 ## Steps
 
-1. **Understand.** Call `explain_finding` with the project path and the finding id. Read the problem, risk, solution and code excerpt.
-2. **Propose a minimal patch.** Change only what the finding needs. No refactors, no unrelated edits. Write it as a unified diff (paths relative to the project root). For a leaked secret: remove it from the code, load it from the environment, and tell the user to rotate the secret (removing it does not make it safe again: it is still in git history).
-3. **Ask before proving.** Tell the user what you will change and why, in one or two sentences, and that Shipwise will apply the patch temporarily to test it and then put the files back. Wait for approval.
-4. **Prove it.** Call `verify_fix` with the project path, the `patch`, the `finding_ids` it must fix, and `keep:false`. Shipwise applies the patch, runs the build, the tests and a re-scan, and restores the files exactly.
-   - If it refuses because files have uncommitted changes or the project is not a git repository, tell the user; do not work around it.
-   - If it says an earlier fix was interrupted, ask the user to run `shipwise fix --recover`.
-5. **Show the proof:** the verdict, each build and test step with its status, findings fixed, new findings, and the diff.
-6. **Apply only with agreement.**
-   - `proven: true` and the user agrees → apply the same diff yourself, or call `verify_fix` again with `keep:true` if the user asked Shipwise to apply it.
-   - `proven: false` → do not apply it. Report the finding as `not fixed` with the reasons, and offer a different patch.
-7. **Report:** problem, risk, solution, status (`fixed and verified` / `not fixed`), the diff, and what was not checked (for example: "the project has no tests, so behavior was not verified").
-
-If the server has no `verify_fix` tool (an older Shipwise), run the project's build and test commands yourself (e.g. `npm test`, `pytest`, `go test ./...`), then call `scan` again; keep the change only if everything passes, otherwise revert it completely.
+1. **Show the findings.** Run `scan` and present severity, location, risk, suggested fix, and any coverage gaps. Use `explain_finding` for the requested finding.
+2. **Propose a minimal patch.** Write a unified diff with paths relative to the project root. For a leaked secret, remove the value from source and tell the user to revoke and rotate it.
+3. **Present the diff.** Explain the changes and identify the build and test commands that will run.
+4. **Request approval and verify.** Call `verify_fix` with the project path, the patch, and the finding IDs it must fix. Use `keep:false` when the user wants proof only and `keep:true` for approval to verify and apply. The tool requests approval through the MCP client and executes verification in a temporary project copy. If the client lacks approval forms, use the interactive `shipwise fix --patch change.diff --finding ID` command.
+5. **Report the result.** Include the build, test and re-scan statuses, the findings fixed, new findings, and skipped checks. If verification fails, leave the patch unapplied and report the reason. If the user authorized proof only and then wants to apply, request approval with `keep:true` for the same diff.
 
 ## Rules
 

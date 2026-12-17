@@ -135,9 +135,10 @@ type Result struct {
 
 // Project is what stack detection learned about the code under scan.
 type Project struct {
-	Root       string   `json:"root"`
-	Languages  []string `json:"languages"`  // e.g. "javascript", "python"
-	Frameworks []string `json:"frameworks"` // e.g. "nextjs", "express", "prisma"
+	DetectionNote string   `json:"detection_note,omitempty"`
+	Root          string   `json:"root"`
+	Languages     []string `json:"languages"`  // e.g. "javascript", "python"
+	Frameworks    []string `json:"frameworks"` // e.g. "nextjs", "express", "prisma"
 }
 
 // Scanner is implemented by every wrapper in internal/scanners and every built-in check.

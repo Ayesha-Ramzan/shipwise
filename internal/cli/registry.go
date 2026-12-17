@@ -201,6 +201,7 @@ func scanRegistryTarget(ctx context.Context, spec string, deps GuardDeps, online
 		}
 		dir = abs
 	}
+	ctx = engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !online})
 	g := &guardRun{ctx: ctx, deps: deps, timeout: timeout, seen: map[string]bool{}}
 	g.addFolder(dir, "")
 	g.checkFolders()

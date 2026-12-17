@@ -92,7 +92,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 	}
 	fs := flag.NewFlagSet("guard", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	format := fs.String("format", "terminal", "report format: terminal, json, html or sarif")
+	format := fs.String("format", "terminal", "report format: terminal, json, html, markdown or sarif")
 	output := fs.String("output", "", "write the report to this file instead of stdout")
 	online := fs.Bool("online", false, "allow package metadata and source archive downloads (sends target names only)")
 	live := fs.Bool("live", false, "start each configured stdio server once in a sandbox (no network, read-only project) to list its tools; never calls a tool (Linux)")
@@ -108,7 +108,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 		return ExitUsage
 	}
 	if reportRenderer(*format) == nil {
-		fmt.Fprintf(stderr, "shipwise guard: --format must be terminal, json, html or sarif, got %q\n", *format)
+		fmt.Fprintf(stderr, "shipwise guard: --format must be terminal, json, html, markdown or sarif, got %q\n", *format)
 		return ExitUsage
 	}
 	if *timeout <= 0 {
@@ -116,6 +116,7 @@ func Guard(ctx context.Context, args []string, deps GuardDeps, stdout, stderr io
 		return ExitUsage
 	}
 	deps.Registry.Online = *online
+	ctx = engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !*online})
 	g := &guardRun{ctx: ctx, deps: deps, timeout: *timeout, seen: map[string]bool{}, live: *live}
 	g.home, _ = deps.Home()
 

@@ -137,11 +137,21 @@ func newFileDiff(oldP, newP string) (FileDiff, error) {
 		fd.Path = newP
 	}
 	clean := path.Clean(fd.Path)
-	if fd.Path == "" || clean == "." || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(fd.Path, "\\") {
+	if fd.Path == "" || vcsPath(clean) || clean == "." || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(fd.Path, "\\") {
 		return fd, fmt.Errorf("%w: unsafe path %q", ErrPatch, fd.Path)
 	}
 	fd.Path = clean
 	return fd, nil
+}
+
+func vcsPath(name string) bool {
+	for _, segment := range strings.Split(name, "/") {
+		switch strings.ToLower(strings.TrimRight(segment, ". ")) {
+		case ".git", ".hg", ".svn":
+			return true
+		}
+	}
+	return false
 }
 
 // headerPath drops the optional tab + timestamp that diff -u appends, and git's quoting is

@@ -30,6 +30,10 @@ func (s *Semgrep) Applies(p engine.Project) bool { return len(p.Languages) > 0 }
 
 func (s *Semgrep) Scan(ctx context.Context, p engine.Project) engine.Result {
 	const tool = "semgrep"
+	if engine.ScanOptionsFrom(ctx).Offline {
+		return engine.Result{Tool: tool, Status: engine.StatusNotChecked,
+			Reason: "offline mode: the registry rule pack requires --online", Categories: []engine.Category{engine.CategorySecurity}}
+	}
 	root, err := absRoot(p.Root)
 	if err != nil {
 		return notChecked(tool, "cannot resolve project root: %v", err)

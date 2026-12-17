@@ -1,7 +1,6 @@
 // Package mcp is the MCP server behind `shipwise mcp`: it lets a user's coding agent (Claude Code,
 // Cursor, Codex, ...) scan the user's project. The tools are thin: scanning is internal/engine,
-// the result document is internal/report. Every tool is read-only; nothing here writes to the
-// user's files.
+// the result document is internal/report. Changes require user approval.
 package mcp
 
 import (
@@ -28,6 +27,9 @@ type Config struct {
 	Scanners []engine.Scanner
 	Timeout  time.Duration // per scanner; zero means engine.DefaultTimeout
 	Version  string
+	Online   bool
+	History  bool
+	Jobs     int
 	Guard    GuardRunner
 	// JournalDir is fixproof's crash journal directory for verify_fix; "" means the user cache dir,
 	// the same one `shipwise fix --recover` reads.
@@ -41,6 +43,7 @@ type server struct {
 	cache map[string]report.Report // last full scan per resolved project root
 	// verifying marks roots where verify_fix has (or may have) a patch applied. gen counts the
 	// starts and ends of those runs, so a scan that overlapped one is detected and not cached.
+	approvals map[string]fixApproval
 	verifying map[string]bool
 	gen       map[string]int
 }
@@ -75,9 +78,9 @@ func New(cfg Config) *sdk.Server {
 	}
 	s := &server{cfg: cfg, cache: map[string]report.Report{}, verifying: map[string]bool{}, gen: map[string]int{}}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "shipwise", Title: "Shipwise", Version: cfg.Version}, &sdk.ServerOptions{
-		Instructions: "Shipwise scans the user's project for security problems and bugs, offline. " +
+		Instructions: "Shipwise scans the user's project for security problems and bugs using local tools and data by default. " +
 			"Every result separates pass, fail and not_checked: not_checked means a check did not run and is never a pass. " +
-			"Report not_checked items to the user; never describe a project as fully secure.",
+			"Show findings with severity, file and line, risk and suggested fix. Present them with the proposed diff before creating an approval request.",
 	})
 
 	sdk.AddTool(srv, &sdk.Tool{
@@ -127,12 +130,16 @@ func readOnly(title string) *sdk.ToolAnnotations {
 	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no}
 }
 
-func (s *server) detectStack(_ context.Context, _ *sdk.CallToolRequest, in PathArgs) (*sdk.CallToolResult, engine.Project, error) {
+func (s *server) scanContext(ctx context.Context) context.Context {
+	return engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !s.cfg.Online, Jobs: s.cfg.Jobs, History: s.cfg.History})
+}
+
+func (s *server) detectStack(ctx context.Context, _ *sdk.CallToolRequest, in PathArgs) (*sdk.CallToolResult, engine.Project, error) {
 	root, err := s.cfg.Roots.Resolve(in.Path)
 	if err != nil {
 		return nil, engine.Project{}, err
 	}
-	return nil, detect.Detect(root), nil
+	return nil, detect.DetectContext(ctx, root), nil
 }
 
 func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) (*sdk.CallToolResult, report.Report, error) {
@@ -148,8 +155,8 @@ func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) 
 	if err != nil {
 		return nil, report.Report{}, err
 	}
-	project := detect.Detect(root)
-	results := engine.RunWithTimeout(ctx, project, s.cfg.Scanners, s.cfg.Timeout)
+	project := detect.DetectContext(ctx, root)
+	results := engine.RunWithTimeout(s.scanContext(ctx), project, s.cfg.Scanners, s.cfg.Timeout)
 	if err := ctx.Err(); err != nil {
 		// The client cancelled: the partial results are all not_checked and worth nothing.
 		return nil, report.Report{}, fmt.Errorf("scan cancelled: %w", err)
@@ -164,7 +171,7 @@ func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) 
 	if overlapped {
 		// verify_fix patched files while this scan read them: the results may describe a tree
 		// that never existed for the user.
-		return nil, report.Report{}, errors.New("verify_fix changed this project's files while the scan ran; scan again")
+		return nil, report.Report{}, errors.New("verify_fix overlapped with this scan; scan again")
 	}
 	if len(want) == 0 {
 		return nil, full, nil
@@ -193,7 +200,7 @@ func (s *server) explain(ctx context.Context, req *sdk.CallToolRequest, in Expla
 	if len(findings) == 0 {
 		return nil, Explanation{}, fmt.Errorf("no finding with id %q in the last scan of %s; run scan again and use an id from it", in.FindingID, rep.Project.Root)
 	}
-	return nil, explainFinding(rep.Project.Root, findings[0]), nil
+	return nil, explainFinding(rep.Project.Root, findings[0], rep.Findings), nil
 }
 
 // scanStart refuses while verify_fix has files patched, and returns the generation to compare
@@ -202,7 +209,7 @@ func (s *server) scanStart(root string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.verifying[root] {
-		return 0, errors.New("verify_fix is testing a patch in this project right now, so its files are temporarily changed; scan again when it finishes")
+		return 0, errors.New("verify_fix is running for this project; scan again when it finishes")
 	}
 	return s.gen[root], nil
 }
@@ -271,11 +278,19 @@ func Main(ctx context.Context, version string, args []string, scanners []engine.
 	var dirs stringList
 	fs.Var(&dirs, "root", "directory the server may read (repeatable); default: the working directory")
 	timeout := fs.Duration("timeout", engine.DefaultTimeout, "per-scanner time limit; a scanner that runs longer is reported as not checked")
+	history := fs.Bool("history", false, "scan Git history for secrets")
+	offline := fs.Bool("offline", false, "use only local scan tools and data (the default)")
+	online := fs.Bool("online", false, "allow scanner and advisory downloads")
+	jobs := fs.Int("jobs", engine.DefaultJobs, "maximum concurrent scanners")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 0 || *timeout <= 0 {
-		fmt.Fprintln(stderr, "shipwise mcp: takes only --root and a positive --timeout")
+	if *online && *offline {
+		fmt.Fprintln(stderr, "shipwise mcp: --online and --offline cannot be combined")
+		return 2
+	}
+	if fs.NArg() > 0 || *timeout <= 0 || *jobs <= 0 {
+		fmt.Fprintln(stderr, "shipwise mcp: expected a positive --timeout and --jobs, with no positional arguments")
 		return 2
 	}
 	if len(dirs) == 0 {
@@ -286,7 +301,7 @@ func Main(ctx context.Context, version string, args []string, scanners []engine.
 		fmt.Fprintf(stderr, "shipwise mcp: %v\n", err)
 		return 2
 	}
-	srv := New(Config{Roots: roots, Scanners: scanners, Timeout: *timeout, Version: version, Guard: guard})
+	srv := New(Config{Roots: roots, Scanners: scanners, Timeout: *timeout, Version: version, Guard: guard, Online: *online, Jobs: *jobs, History: *history})
 	if err := srv.Run(ctx, &sdk.StdioTransport{}); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(stderr, "shipwise mcp: %v\n", err)
 		return 1

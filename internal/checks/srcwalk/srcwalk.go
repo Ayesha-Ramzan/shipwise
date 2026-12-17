@@ -4,7 +4,9 @@
 package srcwalk
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,7 +23,8 @@ const (
 	// MaxFileBytes: bigger files are bundles or data, not hand-written source.
 	MaxFileBytes = 1 << 20
 	// maxFiles bounds one walk; a project with more is reported as partly read.
-	maxFiles = 50000
+	maxFiles       = 50000
+	maxSourceBytes = 64 << 20
 )
 
 // Result of a walk.
@@ -33,7 +36,16 @@ type Result struct {
 // Collect reads every regular file under root whose base name match accepts. Dependency, VCS,
 // build-output and Python environment folders are skipped (they are not the project's own code).
 func Collect(root string, match func(name string) bool) (Result, error) {
+	return CollectContext(context.Background(), root, match)
+}
+
+func CollectContext(ctx context.Context, root string, match func(name string) bool) (Result, error) {
 	var res Result
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return res, err
+	}
+	root = real
 	info, err := os.Stat(root)
 	if err != nil {
 		return res, err
@@ -41,8 +53,16 @@ func Collect(root string, match func(name string) bool) (Result, error) {
 	if !info.IsDir() {
 		return res, fmt.Errorf("%s is not a directory", root)
 	}
-	seen := 0
+	work, err := os.OpenRoot(root)
+	if err != nil {
+		return res, err
+	}
+	defer work.Close()
+	seen, total := 0, 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rel := Rel(root, path)
 		if err != nil {
 			if path == root {
@@ -77,11 +97,26 @@ func Collect(root string, match func(name string) bool) (Result, error) {
 			res.Notes = append(res.Notes, rel+": not read, over 1 MiB")
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		f, err := work.Open(filepath.FromSlash(rel))
 		if err != nil {
 			res.Notes = append(res.Notes, fmt.Sprintf("%s: %v", rel, err))
 			return nil
 		}
+		data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+		f.Close()
+		if err != nil {
+			res.Notes = append(res.Notes, fmt.Sprintf("%s: %v", rel, err))
+			return nil
+		}
+		if len(data) > MaxFileBytes {
+			res.Notes = append(res.Notes, rel+": not read, over 1 MiB")
+			return nil
+		}
+		if total+len(data) > maxSourceBytes {
+			res.Notes = append(res.Notes, "stopped after reaching the 64 MiB source budget")
+			return fs.SkipAll
+		}
+		total += len(data)
 		res.Files = append(res.Files, File{Rel: rel, Data: data})
 		return nil
 	})

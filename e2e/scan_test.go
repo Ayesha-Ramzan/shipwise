@@ -217,7 +217,7 @@ func scan(t *testing.T, name string) (report, int) {
 		t.Fatalf("copying fixture: %v", err)
 	}
 	out := filepath.Join(t.TempDir(), "report.json")
-	cmd := exec.Command(binary, "scan", "--format", "json", "--output", out, root)
+	cmd := exec.Command(binary, "scan", "--online", "--format", "json", "--output", out, root)
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
 	combined, err := cmd.CombinedOutput()
 	code := 0

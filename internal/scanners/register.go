@@ -20,6 +20,7 @@ func init() {
 func All() []engine.Scanner {
 	return []engine.Scanner{
 		NewGitleaks(),
+		&Gitleaks{ensure: defaultEnsure, run: runArgv, history: true},
 		NewOSV(),
 		NewSemgrep(),
 		NewBiome(),

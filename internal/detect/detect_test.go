@@ -58,13 +58,13 @@ func TestDetect(t *testing.T) {
 			langs: []string{"javascript", "python"}, fws: []string{"flask", "react"},
 		},
 		{
-			name: "dependencies, hidden and deep dirs are ignored",
+			name: "nested manifests are found while dependency and hidden dirs are ignored",
 			files: map[string]string{
 				"node_modules/express/package.json": `{"dependencies":{"express":"4"}}`,
 				".venv/requirements.txt":            "django\n",
 				"examples/flask/requirements.txt":   "flask\n",
 			},
-			langs: []string{}, fws: []string{},
+			langs: []string{"python"}, fws: []string{"flask"},
 		},
 	}
 	for _, c := range cases {

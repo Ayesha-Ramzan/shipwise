@@ -52,7 +52,7 @@ func TestFixPatch(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			code, out := runShipwise(t, 5*time.Minute, "fix", "--patch", patch, "--yes", dir)
+			code, out := runShipwise(t, 5*time.Minute, "fix", "--online", "--patch", patch, "--yes", dir)
 			if code != tc.wantCode {
 				t.Fatalf("exit %d, want %d\n%s", code, tc.wantCode, out)
 			}
@@ -94,7 +94,7 @@ func TestFixUpgradeLodash(t *testing.T) {
 	}
 	before := treeState(t, dir)
 
-	code, out := runShipwise(t, 10*time.Minute, "fix", "--finding", id, "--yes", dir)
+	code, out := runShipwise(t, 10*time.Minute, "fix", "--online", "--finding", id, "--yes", dir)
 	after := treeState(t, dir)
 	assertNoJournal(t, dir)
 	t.Logf("shipwise fix --finding exit %d\n%s", code, tail(out, 25))
@@ -187,7 +187,7 @@ func runShipwise(t *testing.T, limit time.Duration, args ...string) (int, string
 func lodashFindingID(t *testing.T, dir string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "scan.json")
-	if code, text := runShipwise(t, 10*time.Minute, "scan", "--format", "json", "--output", out, dir); code != 0 && code != 1 {
+	if code, text := runShipwise(t, 10*time.Minute, "scan", "--online", "--format", "json", "--output", out, dir); code != 0 && code != 1 {
 		t.Fatalf("scan exit %d\n%s", code, text)
 	}
 	data, err := os.ReadFile(out)

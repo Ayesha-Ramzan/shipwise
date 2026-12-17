@@ -20,6 +20,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 )
 
 var (
@@ -103,6 +105,9 @@ func (m *Manager) Ensure(ctx context.Context, tool string) (string, error) {
 	final := filepath.Join(dir, pin.Binary)
 	if cached(final, asset) {
 		return final, nil
+	}
+	if engine.ScanOptionsFrom(ctx).Offline {
+		return "", fmt.Errorf("offline mode: %s is not in the verified tool cache; use --online to download it", tool)
 	}
 	if err := m.install(ctx, pin, asset, dir, final); err != nil {
 		return "", fmt.Errorf("toolchain: %s %s: %w", tool, pin.Version, err)

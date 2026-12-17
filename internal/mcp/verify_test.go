@@ -338,8 +338,8 @@ func TestVerifyFixCancelRestores(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("verification never reached the re-scan")
 	}
-	if read(t, filepath.Join(root, "calc", "calc.go")) == calcSrc {
-		t.Fatal("patch was not applied during verification")
+	if read(t, filepath.Join(root, "calc", "calc.go")) != calcSrc {
+		t.Fatal("verification wrote to the original project")
 	}
 	// While the patch is applied, other calls on this project are refused instead of reading the
 	// patched tree or mistaking the live journal for an interrupted fix.
@@ -349,9 +349,9 @@ func TestVerifyFixCancelRestores(t *testing.T) {
 		want string
 	}{
 		{"verify_fix", map[string]any{"patch": goodPatch}, "another verify_fix is running"},
-		{"scan", nil, "temporarily changed"},
-		{"security_checklist", nil, "temporarily changed"},
-		{"explain_finding", map[string]any{"finding_id": markerID}, "temporarily changed"},
+		{"scan", nil, "verify_fix is running"},
+		{"security_checklist", nil, "verify_fix is running"},
+		{"explain_finding", map[string]any{"finding_id": markerID}, "verify_fix is running"},
 	}
 	for _, b := range busy {
 		var out map[string]any
@@ -402,6 +402,42 @@ func TestScanOverlappingVerifyNotCached(t *testing.T) {
 	}
 }
 
+func TestVerifyFixRequiresApproval(t *testing.T) {
+	for _, version := range []string{"", "2025-11-25"} {
+		t.Run(version, func(t *testing.T) {
+			root := goRepo(t, true)
+			before := tree(t, root)
+			cfg, journal := verifyConfig(t, root, &marker{})
+			prompted := false
+			cs := connectWithOptions(t, cfg, &sdk.ClientOptions{
+				ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+					prompted = true
+					if !strings.Contains(req.Params.Message, goodPatch) || !strings.Contains(req.Params.Message, "Risk:") {
+						t.Errorf("approval did not show the exact patch and finding: %q", req.Params.Message)
+					}
+					return &sdk.ElicitResult{Action: "decline"}, nil
+				},
+			}, &sdk.ClientSessionOptions{ProtocolVersion: version})
+			var res VerifyFixResult
+			msg := call(t, cs, "verify_fix", map[string]any{"patch": goodPatch, "keep": true, "finding_ids": []string{markerID}}, &res)
+			if !strings.Contains(msg, "did not approve") || !prompted || fixproof.Pending(root, journal) {
+				t.Fatalf("declined fix: prompt %v, result %+v, error %q", prompted, res, msg)
+			}
+			sameTree(t, root, before)
+		})
+	}
+	t.Run("unsupported host", func(t *testing.T) {
+		root := goRepo(t, true)
+		cfg, journal := verifyConfig(t, root, &marker{})
+		var res VerifyFixResult
+		msg := call(t, connectWithOptions(t, cfg, nil), "verify_fix", map[string]any{"patch": goodPatch, "keep": true}, &res)
+		if !strings.Contains(msg, "cannot display an approval form") || fixproof.Pending(root, journal) ||
+			read(t, filepath.Join(root, "calc", "calc.go")) != calcSrc {
+			t.Fatalf("unsupported approval host result %+v, error %q", res, msg)
+		}
+	})
+}
+
 func TestVerifyFixAnnotations(t *testing.T) {
 	cs := connect(t, config(t, nil, t.TempDir()))
 	res, err := cs.ListTools(context.Background(), nil)
@@ -416,7 +452,7 @@ func TestVerifyFixAnnotations(t *testing.T) {
 		if a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint || a.IdempotentHint {
 			t.Fatalf("annotations = %+v", a)
 		}
-		for _, s := range []string{"TEMPORARILY WRITES", "RESTORES", "keep:true", "not_checked is NOT a pass", "shipwise fix --recover"} {
+		for _, s := range []string{"explicit approval", "temporary copy", "keep:true", "interactive Shipwise CLI"} {
 			if !strings.Contains(tool.Description, s) {
 				t.Errorf("description lacks %q", s)
 			}

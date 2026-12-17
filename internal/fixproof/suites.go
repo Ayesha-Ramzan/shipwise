@@ -33,15 +33,25 @@ type suite interface {
 	related(changed []string) *command // nil = cannot select related tests
 }
 
-// detectSuites looks at the project root only; nested packages in monorepos are not run yet.
-func detectSuites(root string) []suite {
+// detectSuites recognizes the build and test suites declared by one package.
+func detectSuites(root, workspace string) []suite {
 	var out []suite
 	has := func(name string) bool { _, err := os.Stat(filepath.Join(root, name)); return err == nil }
 	if has("go.mod") {
 		out = append(out, goSuite{})
 	}
 	if has("package.json") {
-		out = append(out, newNodeSuite(root))
+		node := newNodeSuite(root)
+		for dir := root; ; dir = filepath.Dir(dir) {
+			if exists(filepath.Join(dir, "node_modules")) {
+				node.hasModules = true
+				break
+			}
+			if dir == workspace || dir == filepath.Dir(dir) || dir == "." {
+				break
+			}
+		}
+		out = append(out, node)
 	}
 	if has("pyproject.toml") || has("requirements.txt") || has("setup.py") || has("setup.cfg") || has("pytest.ini") {
 		out = append(out, pySuite{root: root, py: pythonFor(root)})
@@ -60,7 +70,7 @@ type goSuite struct{}
 // executable into the project root when the pattern matches a single main package, so even a
 // restored fix left a new file in the user's tree (#45). os.DevNull also works on Windows (NUL).
 func (goSuite) build([]string) *command {
-	return &command{name: "build (go)", argv: []string{"go", "build", "-o", os.DevNull, "./..."}}
+	return &command{name: "build (go)", argv: []string{"go", "build", "-buildvcs=false", "-o", os.DevNull, "./..."}}
 }
 
 func (goSuite) full() command {
@@ -131,6 +141,7 @@ type nodeSuite struct {
 	scripts    map[string]string
 	hasDeps    bool
 	hasModules bool
+	workspaces bool
 }
 
 func newNodeSuite(root string) nodeSuite {
@@ -143,6 +154,7 @@ func newNodeSuite(root string) nodeSuite {
 	}
 	var pkg struct {
 		Scripts         map[string]string `json:"scripts"`
+		Workspaces      json.RawMessage   `json:"workspaces"`
 		Dependencies    map[string]string `json:"dependencies"`
 		DevDependencies map[string]string `json:"devDependencies"`
 	}
@@ -150,9 +162,14 @@ func newNodeSuite(root string) nodeSuite {
 		_ = json.Unmarshal(data, &pkg) // malformed → no scripts → not_checked, said plainly
 	}
 	s.scripts = pkg.Scripts
+	s.workspaces = (len(pkg.Workspaces) > 0 && string(pkg.Workspaces) != "null") || exists(filepath.Join(root, "pnpm-workspace.yaml"))
 	s.hasDeps = len(pkg.Dependencies)+len(pkg.DevDependencies) > 0
 	s.hasModules = exists(filepath.Join(root, "node_modules"))
 	return s
+}
+
+func (s nodeSuite) delegatesTests() bool {
+	return s.workspaces && (s.scripts["test"] == "" || strings.Contains(s.scripts["test"], npmPlaceholder))
 }
 
 func (s nodeSuite) build([]string) *command {

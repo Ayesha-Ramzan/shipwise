@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,13 +37,14 @@ type ApplyOptions struct {
 	// JournalDir holds the crash journal; "" means the user cache dir (~/.cache/shipwise/fixproof).
 	JournalDir string
 
+	expected   []snapshot  // preimages used to verify the approved patch
 	afterWrite func(i int) // test hook: called after the i-th file is written
 }
 
 // Undo restores what Apply changed. Restore and Commit are idempotent; after either, the other is
 // a no-op.
 type Undo struct {
-	root    string
+	root    *os.Root
 	journal string
 	j       journal
 	done    bool
@@ -67,6 +67,7 @@ func (u *Undo) Commit() error {
 		return nil
 	}
 	u.done = true
+	defer u.root.Close()
 	if err := removeJournal(u.journal); err != nil {
 		return fmt.Errorf("%w: delete %s by hand (do NOT run --recover: it would undo this fix): %v", ErrJournalLeft, u.journal, err)
 	}
@@ -80,11 +81,15 @@ func (u *Undo) Restore() error {
 	if u.done {
 		return nil
 	}
+	defer u.root.Close()
 	if err := restore(u.root, u.j); err != nil {
 		return fmt.Errorf("%w (journal kept at %s; run shipwise fix --recover): %v", ErrRestoreFailed, u.journal, err)
 	}
 	u.done = true
-	return removeJournal(u.journal)
+	if err := removeJournal(u.journal); err != nil {
+		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+	}
+	return nil
 }
 
 type journal struct {
@@ -100,6 +105,31 @@ type snapshot struct {
 	Mode    fs.FileMode `json:"mode,omitempty"`
 	ModTime time.Time   `json:"mtime,omitzero"`
 	Data    []byte      `json:"data,omitempty"`
+}
+
+func sameSnapshot(a, b snapshot) bool {
+	return a.Path == b.Path && a.Existed == b.Existed && a.Mode == b.Mode && bytes.Equal(a.Data, b.Data)
+}
+
+func readSnapshot(root *os.Root, rel string) (snapshot, error) {
+	s := snapshot{Path: rel}
+	name, err := rootedTarget(root, rel)
+	if err != nil {
+		return s, err
+	}
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if !info.Mode().IsRegular() {
+		return s, fmt.Errorf("%s is not a regular file", rel)
+	}
+	s.Existed, s.Mode = true, info.Mode().Perm()
+	s.Data, err = root.ReadFile(name)
+	return s, err
 }
 
 // Apply applies a unified diff to the project at root. Every new content is computed and every
@@ -126,8 +156,18 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 	if err != nil {
 		return nil, err
 	}
+	work, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return nil, err
+	}
+	owned := true
+	defer func() {
+		if owned {
+			work.Close()
+		}
+	}()
 	type plan struct {
-		abs     string
+		name    string
 		content []byte
 		remove  bool
 	}
@@ -135,25 +175,25 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 	j := journal{Root: realRoot, Created: time.Now().UTC()}
 	dirsToMake := map[string]bool{}
 	for i, fd := range fds {
-		abs, err := safeTarget(realRoot, fd.Path)
+		name, err := rootedTarget(work, fd.Path)
 		if err != nil {
 			return nil, err
 		}
 		// The temp name must be free now, so that any such file found later (after a crash) is
 		// provably ours and restore may delete it.
-		if _, err := os.Lstat(tempName(abs)); err == nil {
+		if _, err := work.Lstat(tempName(name)); err == nil {
 			return nil, fmt.Errorf("%w: %s is in the way; remove it first", ErrPatch, tempName(fd.Path))
 		}
 		snap := snapshot{Path: fd.Path}
 		old := ""
-		switch info, err := os.Lstat(abs); {
+		switch info, err := work.Lstat(name); {
 		case err == nil && !info.Mode().IsRegular():
 			return nil, fmt.Errorf("%w: %s is not a regular file", ErrPatch, fd.Path)
 		case err == nil:
 			if fd.Create {
 				return nil, fmt.Errorf("%w: %s already exists", ErrPatch, fd.Path)
 			}
-			data, err := os.ReadFile(abs)
+			data, err := work.ReadFile(name)
 			if err != nil {
 				return nil, err
 			}
@@ -163,14 +203,17 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 			if !fd.Create {
 				return nil, fmt.Errorf("%w: %s does not exist", ErrPatch, fd.Path)
 			}
-			for d := filepath.Dir(abs); d != realRoot; d = filepath.Dir(d) {
-				if _, err := os.Lstat(d); err == nil {
+			for d := filepath.Dir(name); d != "."; d = filepath.Dir(d) {
+				if _, err := work.Lstat(d); err == nil {
 					break
 				}
 				dirsToMake[d] = true
 			}
 		default:
 			return nil, err
+		}
+		if opts.expected != nil && !sameSnapshot(snap, opts.expected[i]) {
+			return nil, fmt.Errorf("%w: %s changed since verification started", ErrDirty, fd.Path)
 		}
 		next, err := applyHunks(old, fd)
 		if err != nil {
@@ -179,12 +222,11 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 		if fd.Delete && next != "" {
 			return nil, fmt.Errorf("%w: deleting %s, but the patch does not remove all of its content", ErrPatch, fd.Path)
 		}
-		plans[i] = plan{abs: abs, content: []byte(next), remove: fd.Delete}
+		plans[i] = plan{name: name, content: []byte(next), remove: fd.Delete}
 		j.Files = append(j.Files, snap)
 	}
 	for d := range dirsToMake {
-		rel, _ := filepath.Rel(realRoot, d)
-		j.CreatedDirs = append(j.CreatedDirs, filepath.ToSlash(rel))
+		j.CreatedDirs = append(j.CreatedDirs, filepath.ToSlash(d))
 	}
 	slices.SortFunc(j.CreatedDirs, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
 
@@ -201,7 +243,8 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 	if err := writeJournal(jpath, j); err != nil {
 		return nil, err
 	}
-	u := &Undo{root: realRoot, journal: jpath, j: j}
+	owned = false
+	u := &Undo{root: work, journal: jpath, j: j}
 	fail := func(cause error) (*Undo, error) {
 		if rerr := u.Restore(); rerr != nil {
 			return nil, fmt.Errorf("%w; %w", cause, rerr) // rerr wraps ErrRestoreFailed
@@ -209,7 +252,7 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 		return nil, cause
 	}
 	for _, d := range j.CreatedDirs {
-		if err := os.Mkdir(filepath.Join(realRoot, filepath.FromSlash(d)), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := work.Mkdir(filepath.FromSlash(d), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fail(err)
 		}
 	}
@@ -219,13 +262,13 @@ func Apply(ctx context.Context, root string, patch []byte, opts ApplyOptions) (*
 		}
 		var err error
 		if p.remove {
-			err = os.Remove(p.abs)
+			err = work.Remove(p.name)
 		} else {
 			mode := j.Files[i].Mode
 			if !j.Files[i].Existed {
 				mode = 0o644
 			}
-			err = writeAtomic(p.abs, p.content, mode)
+			err = writeAtomic(work, p.name, p.content, mode, time.Time{})
 		}
 		if err != nil {
 			return fail(fmt.Errorf("writing %s: %w", j.Files[i].Path, err))
@@ -268,13 +311,11 @@ func Recover(root, journalDir string) (bool, error) {
 	if j.Root != realRoot {
 		return false, fmt.Errorf("journal %s belongs to %s, not %s", jpath, j.Root, realRoot)
 	}
-	// A damaged or edited journal must not steer writes outside the project.
-	for _, p := range append(pathsOf(j), j.CreatedDirs...) {
-		if _, err := safeTarget(realRoot, p); err != nil || p == "" || path.IsAbs(p) {
-			return false, fmt.Errorf("journal %s has an unsafe path %q; not restoring", jpath, p)
-		}
+	work, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return false, err
 	}
-	u := &Undo{root: realRoot, journal: jpath, j: j}
+	u := &Undo{root: work, journal: jpath, j: j}
 	return true, u.Restore()
 }
 
@@ -293,69 +334,61 @@ func Pending(root, journalDir string) bool {
 	return err == nil
 }
 
-func restore(root string, j journal) error {
+func restore(root *os.Root, j journal) error {
+	// Validate the entire journal before touching any path.
+	for _, p := range append(pathsOf(j), j.CreatedDirs...) {
+		if _, err := rootedTarget(root, p); err != nil {
+			return err
+		}
+	}
 	var errs []error
 	for i := len(j.Files) - 1; i >= 0; i-- {
 		s := j.Files[i]
-		abs := filepath.Join(root, filepath.FromSlash(s.Path))
-		// Left by a crash inside writeAtomic; Apply checked the name was free, so it is ours.
-		if err := os.Remove(tempName(abs)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		name := filepath.FromSlash(s.Path)
+		if err := root.Remove(tempName(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 		if !s.Existed {
-			if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		// Skip the write when the file is already identical, so an mtime-driven build tool does
-		// not rebuild because of a no-op restore. Mode and mtime are still reset.
-		if cur, err := os.ReadFile(abs); err != nil || !bytes.Equal(cur, s.Data) {
-			if err := writeAtomic(abs, s.Data, s.Mode); err != nil {
-				errs = append(errs, fmt.Errorf("restoring %s: %w", s.Path, err))
+		info, err := root.Lstat(name)
+		if err == nil && !info.Mode().IsRegular() {
+			errs = append(errs, fmt.Errorf("restoring %s: target is no longer regular", name))
+			continue
+		}
+		if err == nil && info.Mode().Perm() == s.Mode && info.ModTime().Equal(s.ModTime) {
+			if cur, err := root.ReadFile(name); err == nil && bytes.Equal(cur, s.Data) {
 				continue
 			}
 		}
-		if err := os.Chmod(abs, s.Mode); err != nil {
-			errs = append(errs, err)
-		}
-		if err := os.Chtimes(abs, s.ModTime, s.ModTime); err != nil {
-			errs = append(errs, err)
+		if err := writeAtomic(root, name, s.Data, s.Mode, s.ModTime); err != nil {
+			errs = append(errs, fmt.Errorf("restoring %s: %w", s.Path, err))
 		}
 	}
 	for i := len(j.CreatedDirs) - 1; i >= 0; i-- {
-		// Remove (not RemoveAll): a directory something else wrote into since is left alone.
-		_ = os.Remove(filepath.Join(root, filepath.FromSlash(j.CreatedDirs[i])))
+		_ = root.Remove(filepath.FromSlash(j.CreatedDirs[i]))
 	}
 	return errors.Join(errs...)
 }
 
-// safeTarget maps a patch path into root and refuses anything that would land outside it,
-// including through a symlinked directory inside the project.
-func safeTarget(realRoot, rel string) (string, error) {
-	abs := filepath.Join(realRoot, filepath.FromSlash(rel))
-	if !within(realRoot, abs) {
-		return "", fmt.Errorf("%w: %s is outside the project", ErrPatch, rel)
+func rootedTarget(root *os.Root, rel string) (string, error) {
+	name, err := filepath.Localize(rel)
+	if err != nil || name == "." || vcsPath(rel) {
+		return "", fmt.Errorf("%w: %q is not a project file", ErrPatch, rel)
 	}
-	// The deepest existing ancestor must resolve inside the root.
-	for d := filepath.Dir(abs); ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(d); err == nil {
-			real, err := filepath.EvalSymlinks(d)
-			if err != nil || !within(realRoot, real) {
-				return "", fmt.Errorf("%w: %s resolves outside the project", ErrPatch, rel)
-			}
-			break
+	for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		if d == realRoot {
-			break
+		if err != nil || !info.IsDir() {
+			return "", fmt.Errorf("%w: %q has an unsafe parent directory", ErrPatch, rel)
 		}
 	}
-	return abs, nil
-}
-
-func within(root, p string) bool {
-	r, err := filepath.Rel(root, p)
-	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
+	return name, nil
 }
 
 // tempName is the one temp file writeAtomic uses for path. A fixed name (not CreateTemp's random
@@ -367,21 +400,25 @@ func tempName(p string) string {
 // writeAtomic replaces path with data via a temp file in the same directory and a rename, so a
 // crash leaves either the old or the new content, never a torn file. Chmod after creation because
 // the umask would otherwise change the mode.
-func writeAtomic(path string, data []byte, mode fs.FileMode) error {
+func writeAtomic(root *os.Root, path string, data []byte, mode fs.FileMode, modTime time.Time) error {
 	name := tempName(path)
-	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmp, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	_, werr := tmp.Write(data)
-	serr := tmp.Sync()
+	var stampErr error
+	if !modTime.IsZero() {
+		stampErr = setFileTime(tmp, modTime)
+	}
+	serr := errors.Join(tmp.Chmod(mode), stampErr, tmp.Sync())
 	cerr := tmp.Close()
-	if err := errors.Join(werr, serr, cerr, os.Chmod(name, mode)); err != nil {
-		os.Remove(name)
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		root.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
+	if err := root.Rename(name, path); err != nil {
+		root.Remove(name)
 		return err
 	}
 	return nil
@@ -437,11 +474,11 @@ func removeJournal(path string) error {
 // gitDirty lists targets with uncommitted changes. Pathspecs are :(literal) so a file named like
 // a glob cannot widen the check.
 func gitDirty(ctx context.Context, root string, paths []string) ([]string, error) {
-	args := []string{"git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"}
+	args := []string{"git", "-C", root, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"}
 	for _, p := range paths {
 		args = append(args, ":(literal)"+p)
 	}
-	r := runArgv(ctx, root, []string{"GIT_OPTIONAL_LOCKS=0"}, args...)
+	r := runArgv(ctx, root, []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0"}, args...)
 	if r.Err != nil || r.Exit != 0 {
 		msg := strings.TrimSpace(tail(r.Output, 200))
 		if r.Err != nil {

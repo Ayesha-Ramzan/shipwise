@@ -21,9 +21,13 @@ func Scan(ctx context.Context, args []string, scanners []engine.Scanner, stdout,
 func scanCommand(ctx context.Context, command, version string, args []string, scanners []engine.Scanner, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	format := fs.String("format", "terminal", "report format: terminal, json, html or sarif")
+	format := fs.String("format", "terminal", "report format: terminal, json, html, markdown or sarif")
 	output := fs.String("output", "", "write the report to this file instead of stdout")
 	timeout := fs.Duration("timeout", engine.DefaultTimeout, "per-scanner time limit; a scanner that runs longer is reported as not checked")
+	offline := fs.Bool("offline", false, "use only local scan tools and data (the default)")
+	online := fs.Bool("online", false, "allow scanner and advisory downloads")
+	history := fs.Bool("history", false, "also scan Git history for secrets")
+	jobs := fs.Int("jobs", engine.DefaultJobs, "maximum concurrent scanners")
 	var base *string
 	if command == "review" {
 		base = fs.String("base", "HEAD", "commit to compare the working tree against")
@@ -40,17 +44,26 @@ func scanCommand(ctx context.Context, command, version string, args []string, sc
 	}
 	render := reportRenderer(*format)
 	if render == nil {
-		fmt.Fprintf(stderr, "shipwise %s: --format must be terminal, json, html or sarif, got %q\n", command, *format)
+		fmt.Fprintf(stderr, "shipwise %s: --format must be terminal, json, html, markdown or sarif, got %q\n", command, *format)
 		return ExitUsage
 	}
-	if *timeout <= 0 {
-		fmt.Fprintf(stderr, "shipwise %s: --timeout must be positive\n", command)
+	if *online && *offline {
+		fmt.Fprintln(stderr, "shipwise: --online and --offline cannot be combined")
+		return ExitUsage
+	}
+	if *history && command != "scan" {
+		fmt.Fprintln(stderr, "shipwise: --history is supported by scan; Git history has no working-tree diff lines")
+		return ExitUsage
+	}
+	if *timeout <= 0 || *jobs <= 0 {
+		fmt.Fprintf(stderr, "shipwise %s: --timeout and --jobs must be positive\n", command)
 		return ExitUsage
 	}
 	project, ok := commandProject(command, fs.Args(), stderr)
 	if !ok {
 		return ExitUsage
 	}
+	ctx = engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !*online, Jobs: *jobs, History: *history})
 	var results []engine.Result
 	switch command {
 	case "review":
@@ -113,6 +126,8 @@ func reportRenderer(format string) func(io.Writer, engine.Project, []engine.Resu
 		return report.JSON
 	case "html":
 		return report.WriteHTML
+	case "markdown", "md":
+		return report.Markdown
 	case "sarif":
 		return report.WriteSARIF
 	default:

@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,7 +20,7 @@ import (
 )
 
 // maxPatchBytes bounds a patch, like `shipwise fix` does: a fix is small.
-const maxPatchBytes = 10 << 20
+const maxPatchBytes = 64 << 10 // keep the entire reviewable patch in the approval form
 
 // maxCommandTimeout caps the per-command timeout an agent may ask for.
 const maxCommandTimeout = 30 * time.Minute
@@ -27,7 +30,7 @@ type VerifyFixArgs struct {
 	Path       string   `json:"path,omitempty" jsonschema:"project directory; relative paths resolve against the server's working directory; must lie inside it or a --root"`
 	Patch      string   `json:"patch" jsonschema:"the change as a unified diff (git diff format), paths relative to the project root"`
 	FindingIDs []string `json:"finding_ids,omitempty" jsonschema:"ids of findings (from scan) the change must fix; each must be gone, re-checked by its own tool"`
-	Keep       bool     `json:"keep,omitempty" jsonschema:"false (default): always restore the files after verifying. true: keep the change only if it is proven. Use true only when the user asked for it"`
+	Keep       bool     `json:"keep,omitempty" jsonschema:"false (default): verify in a temporary project copy. true: apply the approved patch to the project only after proof"`
 	Mode       string   `json:"mode,omitempty" jsonschema:"tests to run: default (related tests, else the full suite), quick (related tests only), deep (full suite)"`
 	Timeout    string   `json:"timeout,omitempty" jsonschema:"time limit per build or test command, e.g. 90s or 10m (default 10m, at most 30m)"`
 }
@@ -37,34 +40,30 @@ type VerifyFixResult struct {
 	Verdict  string         `json:"verdict" jsonschema:"one plain line: proven or not, and whether the files changed"`
 	Proven   bool           `json:"proven" jsonschema:"build, tests and re-scan all passed; not_checked steps make this false"`
 	Kept     bool           `json:"kept" jsonschema:"the change is in the user's files now"`
-	Restored bool           `json:"restored" jsonschema:"the user's files are byte-identical to before the call"`
+	Restored bool           `json:"restored" jsonschema:"Shipwise did not keep a patch in the original project"`
 	Proof    fixproof.Proof `json:"proof"`
 	Score    report.Score   `json:"score" jsonschema:"known checks passing, before the change and in the re-scan after it"`
 }
 
-const verifyFixDescription = "Prove a code change before it is kept. Shipwise TEMPORARILY WRITES the patch into the user's files, " +
-	"runs the project's build and tests and a re-scan, and then RESTORES the files byte-for-byte (keep:false, the default). " +
-	"With keep:true the change stays only if it is proven; otherwise it is restored. " +
-	"Refused without writing anything when a target file has uncommitted changes, the project is not a git repository, " +
-	"or an earlier fix was interrupted (then the user runs `shipwise fix --recover`). " +
-	"Returns proven, kept, restored, a one-line verdict, every build/test step with its status and output tail, " +
-	"fixed/new/not re-checked findings, and the score before → after. " +
-	"not_checked is NOT a pass: a project without tests is never proven. " +
-	"Ask the user before calling this tool, and before calling it with keep:true."
+const verifyFixDescription = "Show the user the scan findings, location, risk, and proposed diff before calling. " +
+	"Shipwise requests explicit approval from the MCP client for this exact patch and operation. " +
+	"After approval it runs the project build, tests and re-scan in a temporary copy. " +
+	"With keep:true, Shipwise writes the approved patch to the project only after it is proven. " +
+	"With keep:false, the proof runs only in the copy. not_checked is NOT a pass. If the client cannot display approval forms, use the interactive Shipwise CLI."
 
 func (s *server) addVerifyFix(srv *sdk.Server) {
-	yes, no := true, false
+	yes := true
 	sdk.AddTool(srv, &sdk.Tool{
 		Name:        "verify_fix",
-		Title:       "Verify a fix (applies it temporarily)",
+		Title:       "Verify a fix with approval",
 		Description: verifyFixDescription,
 		Annotations: &sdk.ToolAnnotations{
-			Title: "Verify a fix (applies it temporarily)", ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &no,
+			Title: "Verify a fix with approval", ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &yes,
 		},
 	}, s.verifyFix)
 }
 
-func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in VerifyFixArgs) (*sdk.CallToolResult, VerifyFixResult, error) {
+func (s *server) verifyFix(ctx context.Context, req *sdk.CallToolRequest, in VerifyFixArgs) (*sdk.CallToolResult, VerifyFixResult, error) {
 	var none VerifyFixResult
 	root, err := s.cfg.Roots.Resolve(in.Path)
 	if err != nil {
@@ -75,7 +74,7 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	case strings.TrimSpace(in.Patch) == "":
 		return nil, none, errors.New("patch is required: pass the change as a unified diff")
 	case len(patch) > maxPatchBytes:
-		return nil, none, fmt.Errorf("patch is larger than %d MB", maxPatchBytes>>20)
+		return nil, none, fmt.Errorf("patch is larger than %d KiB; use the interactive Shipwise CLI", maxPatchBytes>>10)
 	}
 	if _, err := fixproof.ParsePatch(patch); err != nil {
 		return nil, none, fmt.Errorf("patch refused, nothing was written: %w", err)
@@ -88,6 +87,32 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	if err != nil {
 		return nil, none, err
 	}
+	s.mu.Lock()
+	busy := s.verifying[root]
+	s.mu.Unlock()
+	if busy {
+		return nil, none, errors.New("another verify_fix is running on this project")
+	}
+	var preview report.Report
+	if req != nil && req.Params != nil && req.Params.RequestState == "" && len(req.Params.InputResponses) == 0 {
+		preview, err = s.lastScan(ctx, req, root)
+		if err != nil {
+			return nil, none, err
+		}
+		for _, id := range in.FindingIDs {
+			if len(MatchingFindings(preview, id, false)) == 0 {
+				return nil, none, fmt.Errorf("finding %q is not in the current scan of %s; scan again before proposing a fix", id, root)
+			}
+		}
+	}
+	approval, err := s.approveFix(ctx, req, root, in, preview)
+	if approval != nil || err != nil {
+		return approval, none, err
+	}
+	// Git history belongs to the original repository and cannot change through a source patch.
+	scanOpts := engine.ScanOptionsFrom(s.scanContext(ctx))
+	scanOpts.History = false
+	ctx = engine.WithScanOptions(ctx, scanOpts)
 	// One verify_fix per project at a time: a second one would see the first one's journal as an
 	// "interrupted fix" and its baseline scan would read the patched tree.
 	if err := s.verifyStart(root); err != nil {
@@ -121,7 +146,7 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	opts := fixproof.ProveOptions{
 		// AllowDirty stays false: over MCP a fix is never mixed into the user's uncommitted work.
 		Apply:  fixproof.ApplyOptions{JournalDir: s.cfg.JournalDir},
-		Verify: fixproof.Options{Scanners: s.cfg.Scanners, Mode: mode, Timeout: timeout, ScanTimeout: s.cfg.Timeout, Targets: in.FindingIDs},
+		Verify: fixproof.Options{Scanners: s.cfg.Scanners, Mode: mode, Timeout: timeout, ScanTimeout: s.cfg.Timeout, Targets: in.FindingIDs, BaselineChecks: before},
 		Trial:  !in.Keep,
 	}
 	proof, err := fixproof.Prove(ctx, project, patch, baseline, opts)
@@ -145,8 +170,100 @@ func (s *server) verifyFix(ctx context.Context, _ *sdk.CallToolRequest, in Verif
 	// The re-scan's full results are summarized by Score and the fixed/new lists; sending them
 	// again would only fill the agent's context.
 	res.Proof.Outcome.Scan.Results = []engine.Result{}
+	// Project commands can print credentials. The MCP response carries the statuses only.
+	for i := range res.Proof.Outcome.Builds {
+		res.Proof.Outcome.Builds[i].Output = ""
+	}
+	for i := range res.Proof.Outcome.Tests {
+		res.Proof.Outcome.Tests[i].Output = ""
+	}
 	res.Verdict = verdict(res, err)
 	return nil, res, nil
+}
+
+type fixApproval struct {
+	session *sdk.ServerSession
+	digest  [sha256.Size]byte
+	expires time.Time
+}
+
+func (s *server) approveFix(ctx context.Context, req *sdk.CallToolRequest, root string, in VerifyFixArgs, preview report.Report) (*sdk.CallToolResult, error) {
+	if req == nil || req.Session == nil || req.Params == nil {
+		return nil, errors.New("user approval is required; use the interactive Shipwise CLI")
+	}
+	init := req.Session.InitializeParams()
+	if init == nil || init.Capabilities == nil || init.Capabilities.Elicitation == nil ||
+		(init.Capabilities.Elicitation.URL != nil && init.Capabilities.Elicitation.Form == nil) {
+		return nil, errors.New("this client cannot display an approval form; use the interactive Shipwise CLI")
+	}
+	// Bind the approval to the resolved root, exact patch, and every verification option.
+	in.Path = root
+	args, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(args)
+	now := time.Now()
+
+	s.mu.Lock()
+	for key, pending := range s.approvals {
+		if !now.Before(pending.expires) {
+			delete(s.approvals, key)
+		}
+	}
+	if req.Params.RequestState != "" || len(req.Params.InputResponses) != 0 {
+		approved, ok := s.approvals[req.Params.RequestState]
+		if ok && approved.session == req.Session {
+			delete(s.approvals, req.Params.RequestState)
+		}
+		s.mu.Unlock()
+		if !ok || approved.session != req.Session || approved.digest != digest {
+			return nil, errors.New("approval expired or does not match this patch; request approval again")
+		}
+		response, ok := req.Params.InputResponses["approve"].(*sdk.ElicitResult)
+		if !ok || response == nil || response.Action != "accept" || response.Content["approve"] != true {
+			return nil, errors.New("user did not approve this patch")
+		}
+		return nil, ctx.Err()
+	}
+	if len(s.approvals) >= 128 {
+		s.mu.Unlock()
+		return nil, errors.New("too many pending fix approvals; try again after they expire")
+	}
+	nonce := rand.Text()
+	if s.approvals == nil {
+		s.approvals = map[string]fixApproval{}
+	}
+	s.approvals[nonce] = fixApproval{session: req.Session, digest: digest, expires: now.Add(10 * time.Minute)}
+	s.mu.Unlock()
+
+	action := "Verify in a temporary project copy"
+	if in.Keep {
+		action = "Verify in a temporary project copy and apply the patch to the project if verified"
+	}
+	var findings strings.Builder
+	fmt.Fprintf(&findings, "Scan: %d findings, %d checks skipped.\n", len(preview.Findings), len(preview.NotChecked))
+	for _, id := range in.FindingIDs {
+		if matched := MatchingFindings(preview, id, false); len(matched) != 0 {
+			f := matched[0]
+			fmt.Fprintf(&findings, "%s %s — %s\nRisk: %s\nSuggested fix: %s\n", strings.ToUpper(f.Severity),
+				f.Location, f.Title, f.Risk, f.Solution)
+		}
+	}
+	form := &sdk.ElicitParams{
+		Mode: "form",
+		Message: fmt.Sprintf("%s?\nProject: %q\nPatch SHA-256: %x\n"+
+			"Verification runs this project's build and test commands.\n\n%s\n%s",
+			action, root, sha256.Sum256([]byte(in.Patch)), findings.String(), in.Patch),
+		RequestedSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{"approve": map[string]any{
+				"type": "boolean", "title": "Approve this patch and verification", "default": false,
+			}},
+			"required": []string{"approve"},
+		},
+	}
+	return &sdk.CallToolResult{InputRequests: sdk.InputRequestMap{"approve": form}, RequestState: nonce}, nil
 }
 
 func (s *server) verifyStart(root string) error {

@@ -4,7 +4,11 @@ package detect
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,48 +22,122 @@ import (
 // would make e.g. every project with a node_modules/express look like an Express app.
 var skipDirs = map[string]bool{
 	"node_modules": true, "vendor": true, "venv": true, "env": true, "__pycache__": true,
-	"dist": true, "build": true, "target": true,
+	"dist": true, "build": true, "target": true, "testdata": true, "fixtures": true,
 }
 
-// Detect inspects root and its direct subdirectories (monorepos usually keep `frontend/`,
-// `backend/`, `api/` one level down). Deeper manifests are ignored on purpose: they are mostly
-// fixtures and examples. Unreadable or malformed manifests are skipped; detection reports what it
-// could read. Languages and Frameworks are sorted and never nil.
+// Detect discovers project manifests without reading source files or executing project code.
 func Detect(root string) engine.Project {
+	return DetectContext(context.Background(), root)
+}
+
+func DetectContext(ctx context.Context, root string) engine.Project {
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
+	dirs, err := ProjectDirs(ctx, root)
 	found := &stack{langs: map[string]bool{}, fws: map[string]bool{}}
-	found.scanDir(root)
-	if entries, err := os.ReadDir(root); err == nil {
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() && !strings.HasPrefix(name, ".") && !skipDirs[name] {
-				found.scanDir(filepath.Join(root, name))
-			}
+	project := engine.Project{Root: root}
+	if err != nil {
+		project.DetectionNote = err.Error()
+	}
+	if work, err := os.OpenRoot(root); err == nil {
+		defer work.Close()
+		for _, dir := range dirs {
+			found.scanDir(work, dir)
 		}
 	}
-	return engine.Project{Root: root, Languages: sorted(found.langs), Frameworks: sorted(found.fws)}
+	project.Languages, project.Frameworks = sorted(found.langs), sorted(found.fws)
+	return project
+}
+
+var manifests = map[string]bool{
+	"package.json": true, "requirements.txt": true, "pyproject.toml": true,
+	"setup.py": true, "setup.cfg": true, "pytest.ini": true,
+	"go.mod": true, "Cargo.toml": true, "Dockerfile": true,
+}
+
+// ProjectDirs returns relative directories with manifests. It always includes the project root.
+func ProjectDirs(ctx context.Context, root string) ([]string, error) {
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	const maxEntries = 50000
+	dirs := map[string]bool{".": true}
+	seen := 0
+	var incomplete error
+	err = filepath.WalkDir(real, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if incomplete == nil {
+				incomplete = err
+			}
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		seen++
+		if seen > maxEntries {
+			return fmt.Errorf("manifest discovery stopped after %d entries", maxEntries)
+		}
+		if d.IsDir() && path != real && (strings.HasPrefix(d.Name(), ".") || skipDirs[d.Name()]) {
+			return fs.SkipDir
+		}
+		if d.Type().IsRegular() && manifests[d.Name()] {
+			rel, err := filepath.Rel(real, filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			dirs[rel] = true
+		}
+		return nil
+	})
+	if err == nil {
+		err = incomplete
+	}
+	return sorted(dirs), err
 }
 
 type stack struct{ langs, fws map[string]bool }
 
-func (s *stack) scanDir(dir string) {
-	if data, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
-		s.packageJSON(data, exists(filepath.Join(dir, "tsconfig.json")))
+func (s *stack) scanDir(root *os.Root, dir string) {
+	read := func(name string) ([]byte, bool) {
+		name = filepath.Join(dir, name)
+		info, err := root.Lstat(name)
+		const maxManifest = 1 << 20
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxManifest {
+			return nil, false
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return nil, false
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
+		return data, err == nil && len(data) <= maxManifest
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "requirements.txt")); err == nil {
+	has := func(name string) bool {
+		info, err := root.Lstat(filepath.Join(dir, name))
+		return err == nil && info.Mode().IsRegular()
+	}
+	if data, ok := read("package.json"); ok {
+		s.packageJSON(data, has("tsconfig.json"))
+	}
+	if data, ok := read("requirements.txt"); ok {
 		s.langs["python"] = true
 		s.pythonDeps(requirementNames(string(data)))
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "pyproject.toml")); err == nil {
+	if data, ok := read("pyproject.toml"); ok {
 		s.langs["python"] = true
 		s.pythonDeps(pyprojectNames(string(data)))
 	}
-	if exists(filepath.Join(dir, "go.mod")) {
+	if has("go.mod") {
 		s.langs["go"] = true
 	}
-	if exists(filepath.Join(dir, "Dockerfile")) {
+	if has("Cargo.toml") {
+		s.langs["rust"] = true
+	}
+	if has("Dockerfile") {
 		s.fws["docker"] = true
 	}
 }
@@ -135,11 +213,6 @@ func pyprojectNames(content string) []string {
 // normalizePy applies PEP 503 name normalization (case and separators).
 func normalizePy(name string) string {
 	return strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(name))
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func sorted(set map[string]bool) []string {

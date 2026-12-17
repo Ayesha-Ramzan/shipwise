@@ -63,7 +63,7 @@ func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
 		res.Status, res.Reason = engine.StatusNotChecked, fmt.Sprintf("cannot resolve project root: %v", err)
 		return res
 	}
-	walk, err := srcwalk.Collect(root, wanted)
+	walk, err := srcwalk.CollectContext(ctx, root, wanted)
 	if err != nil {
 		res.Status, res.Reason = engine.StatusNotChecked, fmt.Sprintf("cannot read the project: %v", err)
 		return res

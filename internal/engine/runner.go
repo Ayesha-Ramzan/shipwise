@@ -22,12 +22,22 @@ func Run(ctx context.Context, p Project, scanners []Scanner) []Result {
 func RunWithTimeout(ctx context.Context, p Project, scanners []Scanner, timeout time.Duration) []Result {
 	slots := make([]*Result, len(scanners))
 	var wg sync.WaitGroup
-	for i, s := range scanners {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			slots[i] = runOne(ctx, p, s, timeout)
-		}()
+	jobs := make(chan int, len(scanners))
+	for i := range scanners {
+		jobs <- i
+	}
+	close(jobs)
+	for range min(ScanOptionsFrom(ctx).Jobs, len(scanners)) {
+		wg.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					r := notChecked(safeName(scanners[i]), "scan cancelled")
+					slots[i] = &r
+					continue
+				}
+				slots[i] = runOne(ctx, p, scanners[i], timeout)
+			}
+		})
 	}
 	wg.Wait()
 
@@ -36,6 +46,9 @@ func RunWithTimeout(ctx context.Context, p Project, scanners []Scanner, timeout 
 		if r != nil {
 			results = append(results, *r)
 		}
+	}
+	if p.DetectionNote != "" {
+		results = append(results, notChecked("stack detection", p.DetectionNote))
 	}
 	return results
 }

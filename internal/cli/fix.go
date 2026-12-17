@@ -42,6 +42,7 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	timeout := fs.Duration("timeout", fixproof.DefaultCommandTimeout, "time limit for each build or test command")
 	scanTimeout := fs.Duration("scan-timeout", engine.DefaultTimeout, "time limit for each scanner")
 	recoverFlag := fs.Bool("recover", false, "restore the files of a fix that was interrupted (crash or kill)")
+	online := fs.Bool("online", false, "allow scanner and advisory downloads")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -96,12 +97,17 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 		}
 	}
 
+	ctx = engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !*online})
 	project := detect.Detect(root)
 	fmt.Fprintln(stdout, "Scanning before the change…")
 	before := engine.RunWithTimeout(ctx, project, scanners, *scanTimeout)
 	if ctx.Err() != nil {
 		fmt.Fprintln(stderr, "shipwise fix: interrupted before anything was changed")
 		return ExitNotKept
+	}
+	card := engine.Score(before)
+	if err := report.Terminal(stdout, project, before, card, report.Options{}); err != nil {
+		return usageErr("writing findings: %v", err)
 	}
 	baseline := allFindings(before)
 	var targets []string
@@ -123,7 +129,7 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	}
 	// One reader for every prompt: a fresh bufio.Reader per question could swallow the next answer.
 	in := bufio.NewReader(stdin)
-	verifyOpts := fixproof.Options{Scanners: scanners, Mode: mode, Timeout: *timeout, ScanTimeout: *scanTimeout}
+	verifyOpts := fixproof.Options{Scanners: scanners, Mode: mode, Timeout: *timeout, ScanTimeout: *scanTimeout, BaselineChecks: before}
 
 	if patch == nil {
 		return fixUpgrade(ctx, upgradeRun{
@@ -133,8 +139,10 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 	}
 
 	fmt.Fprintf(stdout, "\nProposed change (%d files):\n\n", len(files))
-	stdout.Write(patch)
-	if !*yes && !confirm(in, stdout, "\nApply this change and verify it? It is kept only if build, tests and re-scan pass. [y/N] ") {
+	if _, err := stdout.Write(patch); err != nil {
+		return usageErr("writing patch preview: %v", err)
+	}
+	if !*yes && !confirm(in, stdout, "\nRun this project’s build, tests and re-scan in a temporary copy, then apply this exact change if verified? [y/N] ") {
 		fmt.Fprintln(stdout, "Not applied. Nothing was changed.")
 		return ExitNotKept
 	}
@@ -144,7 +152,7 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 		Apply:  fixproof.ApplyOptions{AllowDirty: *allowDirty, JournalDir: journalDir},
 		Verify: verifyOpts,
 	}
-	fmt.Fprintln(stdout, "\nApplying and verifying…")
+	fmt.Fprintln(stdout, "\nVerifying in a temporary project copy…")
 	proof, err := fixproof.Prove(ctx, project, patch, baseline, opts)
 	// Checked first: Apply's own mid-write restore can fail too, and then Changed is empty.
 	if errors.Is(err, fixproof.ErrRestoreFailed) {
@@ -169,7 +177,7 @@ func Fix(ctx context.Context, args []string, scanners []engine.Scanner, stdin io
 		return ExitRestoreFailed
 	}
 	if !proof.Kept {
-		fmt.Fprintln(stdout, "\nFix reverted: your files are exactly as they were before.")
+		fmt.Fprintln(stdout, "\nFix not applied: verification did not pass.")
 		return ExitNotKept
 	}
 	fmt.Fprintln(stdout, "\nFix kept: build, tests and re-scan passed.")

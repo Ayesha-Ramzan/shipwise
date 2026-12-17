@@ -84,6 +84,7 @@ func TestVerify(t *testing.T) {
 		{
 			name: "moved finding is neither fixed nor new", calc: goodCalc, test: goodTest,
 			changed: []string{"calc/calc.go"}, scanner: scanStub{findings: []engine.Finding{vuln("v1b", "calc/calc.go", 9)}},
+			opts:   Options{lineMaps: map[string][]lineShift{"calc/calc.go": {{start: 1, newCount: 6}}}},
 			proven: true, selection: "related",
 		},
 		{
@@ -121,11 +122,11 @@ func TestVerify(t *testing.T) {
 		},
 		{
 			name: "quick with nothing related", calc: goodCalc, test: goodTest,
-			changed: []string{"README.md"}, opts: Options{Mode: ModeQuick}, reasonHas: "--quick", selection: "related",
+			changed: []string{"README.md"}, opts: Options{Mode: ModeQuick}, reasonHas: "--quick", wantFixed: 1, selection: "related",
 		},
 		{
 			name: "default falls back to the full suite", calc: goodCalc, test: goodTest,
-			changed: []string{"README.md"}, proven: true, selection: "full",
+			changed: []string{"README.md"}, proven: true, wantFixed: 1, selection: "full",
 		},
 		{
 			name: "deep always runs the full suite", calc: goodCalc, test: goodTest,
@@ -154,11 +155,56 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestCompareScanIdentifiesTheSpecificFinding(t *testing.T) {
+	first := vuln("first", "app.go", 3)
+	second := vuln("second", "app.go", 9)
+	moved := second
+	moved.Location.Line = 8
+	extra := vuln("other-file", "routes.go", 10)
+	opts := Options{
+		Targets:  []string{second.ID},
+		lineMaps: map[string][]lineShift{"app.go": {{start: 3, oldCount: 1}}},
+	}
+	o := Outcome{
+		Tests: []Step{{Name: "tests", Status: engine.StatusPass}},
+		Scan:  ScanCheck{Results: []engine.Result{{Tool: first.Tool, Status: engine.StatusFail, Findings: []engine.Finding{moved, extra}}}},
+	}
+	all := []engine.Finding{first, second}
+	compareScan(&o, all, opts)
+	judge(&o, t.Context(), all, opts.Targets)
+	if o.Proven || len(o.Fixed) != 1 || o.Fixed[0].ID != first.ID ||
+		len(o.Introduced) != 1 || o.Introduced[0].ID != extra.ID ||
+		!strings.Contains(strings.Join(o.Reasons, " "), "target finding second is not fixed") {
+		t.Fatalf("incorrect whole-project proof: %+v", o)
+	}
+}
+
+func TestRunTestSuitesFindsNestedModule(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "apps", "services", "calc")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"go.mod":       "module example.com/workspace/calc\n\ngo 1.21\n",
+		"calc.go":      "package calc\n" + goodCalc,
+		"calc_test.go": "package calc\nimport \"testing\"\n" + goodTest,
+	} {
+		if err := os.WriteFile(filepath.Join(nested, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := RunTestSuites(t.Context(), root, 30*time.Second)
+	if len(steps) != 1 || steps[0].Status != engine.StatusPass || !strings.Contains(steps[0].Name, "apps/services/calc") {
+		t.Fatalf("nested test suite: %+v", steps)
+	}
+}
+
 // Default-suite guard for #45 (the real check is TestGoBuildWritesNothing under -tags slow): the
 // build step must discard its output (-o os.DevNull), and must not run a bare `go build`.
 func TestGoBuildArgvDiscardsOutput(t *testing.T) {
 	argv := goSuite{}.build(nil).argv
-	want := []string{"go", "build", "-o", os.DevNull, "./..."}
+	want := []string{"go", "build", "-buildvcs=false", "-o", os.DevNull, "./..."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("go build argv = %v, want %v", argv, want)
 	}

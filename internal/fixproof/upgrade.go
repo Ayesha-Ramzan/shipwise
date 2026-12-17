@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -66,18 +67,15 @@ func PlanUpgrade(root string, f engine.Finding) (UpgradePlan, error) {
 	if plan.Dir == "." {
 		plan.Dir = ""
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	work, err := os.OpenRoot(root)
 	if err != nil {
 		return UpgradePlan{}, err
 	}
-	if realRoot, err = filepath.Abs(realRoot); err != nil {
-		return UpgradePlan{}, err
-	}
-	if _, err := safeTarget(realRoot, lock); err != nil || path.IsAbs(lock) {
+	defer work.Close()
+	if _, err := rootedTarget(work, lock); err != nil {
 		return no("lockfile path %s is outside the project", lock)
 	}
-	root = realRoot
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(plan.manifest())))
+	data, err := work.ReadFile(filepath.FromSlash(plan.manifest()))
 	if err != nil {
 		return no("cannot read %s: %v", plan.manifest(), err)
 	}
@@ -149,6 +147,7 @@ type UpgradeProof struct {
 	Outcome Outcome  `json:"outcome"`
 	Proven  bool     `json:"proven"`
 	Patch   []byte   `json:"-"`
+	inputs  []snapshot
 }
 
 // ProveUpgrade performs the upgrade in a temporary copy of the project (decision #22.3), never
@@ -162,8 +161,22 @@ func ProveUpgrade(ctx context.Context, p engine.Project, plan UpgradePlan, basel
 		return up, err
 	}
 	defer os.RemoveAll(tmp)
-	if err := copyTree(p.Root, tmp); err != nil {
+	if err := copyTree(ctx, p.Root, tmp, false); err != nil {
 		return up, fmt.Errorf("copying the project: %w", err)
+	}
+
+	work, err := os.OpenRoot(tmp)
+	if err != nil {
+		return up, err
+	}
+	defer work.Close()
+	before := make(map[string]snapshot)
+	for _, path := range plan.Files() {
+		original, err := readSnapshot(work, path)
+		if err != nil {
+			return up, err
+		}
+		before[path] = original
 	}
 
 	if opts.Timeout <= 0 {
@@ -176,14 +189,19 @@ func ProveUpgrade(ctx context.Context, p engine.Project, plan UpgradePlan, basel
 		return up, nil
 	}
 
+	opts.lineMaps = map[string][]lineShift{}
+	var approved []snapshot
 	for _, f := range plan.Files() {
-		before, _ := os.ReadFile(filepath.Join(p.Root, filepath.FromSlash(f)))
-		after, err := os.ReadFile(filepath.Join(tmp, filepath.FromSlash(f)))
-		if err != nil {
-			return up, fmt.Errorf("reading %s after install: %w", f, err)
+		old := before[f]
+		after, err := readSnapshot(work, f)
+		if err != nil || !after.Existed {
+			return up, fmt.Errorf("cannot read %s after install", f)
 		}
-		if d := UnifiedDiff(f, before, after); d != nil {
+		if d := UnifiedDiff(f, old.Data, after.Data); d != nil {
 			up.Changed = append(up.Changed, f)
+			up.inputs = append(up.inputs, old)
+			approved = append(approved, after)
+			opts.lineMaps[f] = mapEditedLines(old.Data, after.Data)
 			up.Patch = append(up.Patch, d...)
 		}
 	}
@@ -197,11 +215,27 @@ func ProveUpgrade(ctx context.Context, p engine.Project, plan UpgradePlan, basel
 	copyProject := p
 	copyProject.Root = tmp
 	up.Outcome = VerifyWith(ctx, copyProject, up.Changed, baseline, opts)
+	for _, expected := range approved {
+		after, err := readSnapshot(work, expected.Path)
+		if err != nil || !sameSnapshot(after, expected) {
+			up.Outcome.Proven = false
+			up.Outcome.Reasons = append(up.Outcome.Reasons, fmt.Sprintf("verification changed the upgrade file %s", expected.Path))
+		}
+	}
 	up.Proven = up.Outcome.Proven
 	if !up.Proven {
 		up.Patch = nil
 	}
 	return up, nil
+}
+
+// Apply writes the exact upgrade proved in the temporary copy.
+func (up UpgradeProof) Apply(ctx context.Context, root string, opts ApplyOptions) (*Undo, error) {
+	if !up.Proven || len(up.inputs) == 0 {
+		return nil, errors.New("upgrade has no proven patch")
+	}
+	opts.expected = up.inputs
+	return Apply(ctx, root, up.Patch, opts)
 }
 
 // copySkip are never copied: VCS data, installed dependencies (the copy installs its own) and
@@ -210,17 +244,36 @@ var copySkip = map[string]bool{".git": true, "node_modules": true, ".venv": true
 
 // copyTree copies regular files (with their modes), directories and symlinks (as links).
 // Sockets, devices and the like are skipped.
-func copyTree(src, dst string) error {
+func copyTree(ctx context.Context, src, dst string, installed bool) error {
+	src, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
+	src, err = filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, p)
 		if err != nil || rel == "." {
 			return err
 		}
-		if d.IsDir() && copySkip[d.Name()] {
-			return filepath.SkipDir
+		if d.Name() == ".git" || (!installed && copySkip[d.Name()]) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		target := filepath.Join(dst, rel)
 		info, err := d.Info()
@@ -231,17 +284,35 @@ func copyTree(src, dst string) error {
 		case d.IsDir():
 			return os.Mkdir(target, info.Mode().Perm()|0o700)
 		case info.Mode()&fs.ModeSymlink != 0:
-			link, err := os.Readlink(p)
+			link, err := root.Readlink(rel)
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(p), link)
+			}
+			local, err := filepath.Rel(src, link)
+			if err != nil || !filepath.IsLocal(local) {
+				// An external link would allow project commands to modify the original target.
+				return nil
+			}
+			redirect, err := filepath.Rel(filepath.Dir(target), filepath.Join(dst, local))
+			if err != nil {
+				return err
+			}
+			return os.Symlink(redirect, target)
 		case info.Mode().IsRegular():
-			data, err := os.ReadFile(p)
+			in, err := root.Open(rel)
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(target, data, info.Mode().Perm())
+			defer in.Close()
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(out, in)
+			return errors.Join(err, out.Chmod(info.Mode().Perm()), out.Close())
 		}
 		return nil
 	})

@@ -105,7 +105,7 @@ func TestFix(t *testing.T) {
 		{
 			name: "failing tests are reverted", body: "func Add(a, b int) int { return a * b }\n",
 			args: []string{"--yes"}, code: ExitNotKept,
-			inStdout: []string{"tests (go)", "fail", "Not proven", "Fix reverted: your files are exactly as they were before."},
+			inStdout: []string{"tests (go)", "fail", "Not proven", "Fix not applied: verification did not pass."},
 		},
 		{
 			name: "dirty file is refused", body: "func Add(a, b int) int { return b + a }\n",

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 	"github.com/Ayesha-Ramzan/shipwise/internal/toolchain"
@@ -33,29 +34,50 @@ type command struct {
 type runFunc func(ctx context.Context, c command) (stdout, stderr []byte, exitCode int, err error)
 
 // maxStderr bounds how much tool stderr is kept for the not-checked reason.
-const maxStderr = 400
+const (
+	maxStderr        = 400
+	maxScannerOutput = 16 << 20
+)
+
+type boundedOutput struct {
+	buffer   bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	n := min(len(p), b.limit-b.buffer.Len())
+	_, _ = b.buffer.Write(p[:n])
+	b.overflow = b.overflow || n < len(p)
+	return len(p), nil
+}
 
 func runArgv(ctx context.Context, c command) ([]byte, []byte, int, error) {
 	cmd := exec.CommandContext(ctx, c.bin, c.args...)
 	cmd.Env = append(os.Environ(), c.env...)
 	cmd.Dir = c.dir
-	var out, errb bytes.Buffer
+	cmd.WaitDelay = 2 * time.Second
+	out := boundedOutput{limit: maxScannerOutput}
+	errb := boundedOutput{limit: 64 << 10}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return out.Bytes(), errb.Bytes(), -1, ctx.Err()
+		return out.buffer.Bytes(), errb.buffer.Bytes(), -1, ctx.Err()
+	}
+	if out.overflow || errb.overflow {
+		return nil, nil, -1, errors.New("scanner output exceeded its size limit")
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		if !ee.Exited() { // killed by a signal: a crash, not an answer
-			return out.Bytes(), errb.Bytes(), -1, err
+			return out.buffer.Bytes(), errb.buffer.Bytes(), -1, err
 		}
-		return out.Bytes(), errb.Bytes(), ee.ExitCode(), nil
+		return out.buffer.Bytes(), errb.buffer.Bytes(), ee.ExitCode(), nil
 	}
 	if err != nil {
-		return out.Bytes(), errb.Bytes(), -1, err
+		return out.buffer.Bytes(), errb.buffer.Bytes(), -1, err
 	}
-	return out.Bytes(), errb.Bytes(), 0, nil
+	return out.buffer.Bytes(), errb.buffer.Bytes(), 0, nil
 }
 
 func defaultEnsure(ctx context.Context, tool string) (string, error) {

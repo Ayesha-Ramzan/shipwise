@@ -79,13 +79,26 @@ func standard() []engine.Scanner {
 
 func connect(t *testing.T, cfg Config) *sdk.ClientSession {
 	t.Helper()
+	return connectWithOptions(t, cfg, &sdk.ClientOptions{
+		ElicitationHandler: func(_ context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"approve": true}}, nil
+		},
+	})
+}
+
+func connectWithOptions(t *testing.T, cfg Config, opts *sdk.ClientOptions, sessionOpts ...*sdk.ClientSessionOptions) *sdk.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 	st, ct := sdk.NewInMemoryTransports()
 	ss, err := New(cfg).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	var protocol *sdk.ClientSessionOptions
+	if len(sessionOpts) > 0 {
+		protocol = sessionOpts[0]
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, opts).Connect(ctx, ct, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,8 +339,8 @@ func TestExplainFinding(t *testing.T) {
 	if msg := call(t, cs, "explain_finding", map[string]any{"finding_id": secret.ID}, &ex); msg != "" {
 		t.Fatal(msg)
 	}
-	if ex.Finding.Risk == "" || ex.Finding.Solution == "" || len(ex.Excerpt) != 11 ||
-		ex.Excerpt[0] != (Line{5, "line 5"}) || ex.Excerpt[10] != (Line{15, "line 15"}) {
+	if ex.Finding.Risk == "" || ex.Finding.Solution == "" || len(ex.Excerpt) != 0 ||
+		!strings.Contains(ex.ExcerptNote, "secret finding") {
 		t.Fatalf("explanation = %+v", ex)
 	}
 

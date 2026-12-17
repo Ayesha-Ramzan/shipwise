@@ -21,7 +21,7 @@ mkdir -p "$work/app"
 cat >"$work/app/app.js" <<'EOF'
 const key = "AKIAIOSFODNN7EXAMPLE";
 EOF
-SHIPWISE_USE_PATH_TOOLS=0 "$work/shipwise" scan --format html --output "$work/scan.html" "$work/app" || true
+SHIPWISE_USE_PATH_TOOLS=0 "$work/shipwise" scan --online --format html --output "$work/scan.html" "$work/app" || true
 
 # The registry page: one published package and one held (critical finding).
 cat >"$work/list.json" <<EOF

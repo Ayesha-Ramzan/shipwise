@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 	"github.com/Ayesha-Ramzan/shipwise/internal/report"
 )
 
@@ -42,8 +43,14 @@ func MatchingFindings(rep report.Report, id string, matchRule bool) []report.Fin
 	return matches
 }
 
-func explainFinding(root string, f report.Finding) Explanation {
+func explainFinding(root string, f report.Finding, findings []report.Finding) Explanation {
 	ex := Explanation{Finding: f, Excerpt: []Line{}}
+	for _, known := range findings {
+		if known.Category == engine.CategorySecret && filepath.Clean(known.Location.File) == filepath.Clean(f.Location.File) {
+			ex.ExcerptNote = "source excerpt withheld for a file with a secret finding"
+			return ex
+		}
+	}
 	if f.Location.Line <= 0 {
 		ex.ExcerptNote = "the finding has no line number (it is about the whole file)"
 		return ex
@@ -57,15 +64,24 @@ func explainFinding(root string, f report.Finding) Explanation {
 // but it is still confined to the project: a symlink or "../" in a finding must not make this tool
 // read anything outside it.
 func excerpt(root, file string, line int) ([]Line, string) {
-	path := file
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
+	name := filepath.FromSlash(file)
+	if filepath.IsAbs(name) {
+		var err error
+		name, err = filepath.Rel(root, name)
+		if err != nil {
+			return []Line{}, "the file is not readable inside the project"
+		}
 	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || !within(root, real) {
+	work, err := os.OpenRoot(root)
+	if err != nil {
+		return []Line{}, "the project directory could not be opened"
+	}
+	defer work.Close()
+	info, err := work.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
 		return []Line{}, "the file is not readable inside the project"
 	}
-	f, err := os.Open(real)
+	f, err := work.Open(name)
 	if err != nil {
 		return []Line{}, "the file is not readable inside the project"
 	}

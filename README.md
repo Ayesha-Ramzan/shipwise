@@ -31,20 +31,42 @@ make build
 
 | Command | Use |
 |---|---|
-| `shipwise scan [--format terminal\|json\|html\|sarif] [path]` | Run applicable checks and report findings and coverage. Use `--output` to save the report. |
+| `shipwise scan [--format terminal\|json\|html\|markdown\|sarif] [path]` | Run applicable checks and report findings and coverage. Use `--output` to save the report. |
 | `shipwise review [--base HEAD] [path]` | Report scan findings on added or modified lines in tracked files, including staged and unstaged changes. Scanners use the project as context. |
-| `shipwise test [--format json] [path]` | Run existing Go, Node, Python or Rust test suites from the project root. |
+| `shipwise test [--format json] [path]` | Run existing Go, Node, Python and Rust test suites found in the repository. |
 | `shipwise explain <finding-id\|rule-id> [path]` | Look up the problem, risk and solution in a fresh scan. |
 | `shipwise deploy [path]` | Run static readiness checks and report GO or NO-GO. |
-| `shipwise fix --patch change.diff [path]` | Review a patch, apply it with approval and keep it only if verification passes. |
+| `shipwise fix --patch change.diff [path]` | Show the findings and patch, request approval, and verify in a temporary copy before applying. |
 | `shipwise fix --finding ID [path]` | Propose and verify a supported npm dependency upgrade. |
-| `shipwise mcp [--root dir]` | Serve project scan, fix verification and Guard tools to an agent over stdio. |
+| `shipwise mcp [--root dir]` | Serve project scan, fix verification and Guard tools over stdio. Fixes use your MCP client’s approval form. |
 | `shipwise init --dry-run` | Preview the MCP, skills and rules changes for your agent. |
 | `shipwise guard [--live] [target]` | Check an agent config, MCP server, skill or package before trusting it. `--live` lists a stdio server's tools in a sandbox without calling any. |
 | `shipwise guard lock [path]` | Fingerprint a reviewed `tools.json` and flag later changes. |
 | `shipwise registry build --list packages.json --out dir` | Scan a package list and write the local Guard registry page. |
 
 The score counts checks that did not run in the denominator. Reports list the reason for each skipped check. Run `shipwise <command> --help` for options.
+
+## Scan, review and fix
+
+```bash
+shipwise scan --format markdown --output findings.md
+shipwise scan --online --history --format json
+shipwise fix --finding 'finding-id'
+shipwise fix --patch change.diff
+```
+
+Project scans use local tools and cached advisories by default. Use `--online` to allow
+scanner downloads, advisory refreshes and Semgrep's registry rules. Use `--jobs 1` to scan
+one tool at a time. Add `--history` to `scan` or `mcp` to check secrets in local Git history.
+The report lists skipped checks and why they were skipped.
+
+A patch fix runs the project's build, tests and re-scan in a temporary copy. Shipwise writes the
+approved patch to the original project only when verification passes and the target files match
+the verified inputs. Use the interactive CLI when your MCP client lacks approval forms.
+Build and test commands run as your user, so run fix verification on projects whose scripts
+you trust. An explicitly supplied CLI `--yes` authorizes unattended verification and apply.
+Supported npm upgrades request separate consent for package downloads and for writing
+the verified manifest and lockfile.
 
 ## Guard
 

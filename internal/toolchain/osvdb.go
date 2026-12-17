@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 )
 
 // The OSV vulnerability database is data, not an executable: it cannot be pinned (it changes many
@@ -94,6 +96,12 @@ func (d *VulnDB) Ensure(ctx context.Context, ecosystem string) error {
 		if fi, err := os.Stat(stamp); err == nil && d.now().Sub(fi.ModTime()) < d.maxAge() {
 			return nil
 		}
+	}
+	if engine.ScanOptionsFrom(ctx).Offline {
+		if have {
+			return fmt.Errorf("%w (%s): offline mode", ErrVulnDBStale, ecosystem)
+		}
+		return fmt.Errorf("%w (%s): offline mode; use --online to download it", ErrVulnDBMissing, ecosystem)
 	}
 	err := d.refresh(ctx, ecosystem, zipPath, have)
 	if err == nil {

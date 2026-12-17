@@ -62,7 +62,9 @@ func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
 		res.Status, res.Reason = engine.StatusNotChecked, fmt.Sprintf("cannot resolve project root: %v", err)
 		return res
 	}
-	walk, err := srcwalk.Collect(root, srcwalk.IsSource)
+	walk, err := srcwalk.CollectContext(ctx, root, func(name string) bool {
+		return srcwalk.IsSource(name) || strings.EqualFold(filepath.Ext(name), ".sql")
+	})
 	if err != nil {
 		res.Status, res.Reason = engine.StatusNotChecked, fmt.Sprintf("cannot read the project: %v", err)
 		return res
@@ -71,8 +73,12 @@ func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
 		res.Status, res.Reason = engine.StatusNotChecked, "cancelled"
 		return res
 	}
-	var js, py []srcwalk.File
+	var js, py, schemas []srcwalk.File
 	for _, f := range walk.Files {
+		if strings.EqualFold(filepath.Ext(f.Rel), ".sql") {
+			schemas = append(schemas, f)
+			continue
+		}
 		if testPath(f.Rel) {
 			continue
 		}
@@ -89,7 +95,7 @@ func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if len(routes) == 0 || len(calls) == 0 {
 		notes = append(notes, fmt.Sprintf("API calls compared with routes: %d call(s), %d route(s) found; a side with none is not checked", len(calls), len(routes)))
 	}
-	tableFindings, tableNotes := database(walk.Files, root)
+	tableFindings, tableNotes := database(walk.Files, schemas)
 	findings = append(findings, tableFindings...)
 	notes = append(notes, tableNotes...)
 	notes = append(notes, walk.Notes...)
@@ -507,7 +513,7 @@ var (
 var reservedTables = map[string]bool{"select": true, "where": true, "values": true, "set": true, "dual": true, "lateral": true, "unnest": true, "generate_series": true}
 
 // database compares SQL table names used in code with the schema's definitions.
-func database(files []srcwalk.File, root string) ([]engine.Finding, []string) {
+func database(files, schemas []srcwalk.File) ([]engine.Finding, []string) {
 	known := map[string]bool{}
 	for _, f := range files {
 		ext := strings.ToLower(filepath.Ext(f.Rel))
@@ -519,23 +525,22 @@ func database(files []srcwalk.File, root string) ([]engine.Finding, []string) {
 		}
 	}
 	defs := len(known)
-	// .sql files are not source for the walk above, so read them separately.
-	if walk, err := srcwalk.Collect(root, func(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".sql") }); err == nil {
-		for _, f := range walk.Files {
-			for _, g := range createTable.FindAllStringSubmatch(string(f.Data), -1) {
-				known[strings.ToLower(g[1])] = true
-				defs++
-			}
+	for _, f := range schemas {
+		for _, g := range createTable.FindAllStringSubmatch(string(f.Data), -1) {
+			known[strings.ToLower(g[1])] = true
+			defs++
 		}
 	}
 	var out []engine.Finding
-	var notes []string
 	type usedTable struct {
 		name, file string
 		line       int
 	}
 	var queried []usedTable
 	for _, f := range files {
+		if !srcwalk.IsSource(f.Rel) {
+			continue
+		}
 		for _, tok := range tokensOf(f) {
 			if tok.Kind != lex.Str || !sqlLike.MatchString(tok.Text) {
 				continue
@@ -568,7 +573,7 @@ func database(files []srcwalk.File, root string) ([]engine.Finding, []string) {
 			Location: engine.Location{File: q.file, Line: q.line},
 		})
 	}
-	return out, notes
+	return out, nil
 }
 
 func tokensOf(f srcwalk.File) []lex.Tok {

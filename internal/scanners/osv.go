@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,7 +68,8 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 		return notChecked(tool, "no location for the offline vulnerability database (home directory unknown)")
 	}
 	// Fetch the databases for the ecosystems the project's lockfiles name, before osv-scanner runs.
-	if missing := o.ensureDBs(ctx, lockfileEcosystems(root)); len(missing) > 0 {
+	var warnings []string
+	if missing := o.ensureDBs(ctx, lockfileEcosystems(root), &warnings); len(missing) > 0 {
 		return notChecked(tool, "%s", strings.Join(missing, "; "))
 	}
 	// Fast path: give osv-scanner databases that hold only the advisories for this project's
@@ -75,7 +77,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	dbDir := o.dbDir
 	if tmp, err := os.MkdirTemp("", "shipwise-osv-*"); err == nil {
 		defer os.RemoveAll(tmp)
-		if filtered, ok := o.filteredDB(ctx, bin, root, tmp); ok {
+		if filtered, ok := o.filteredDB(ctx, bin, root, tmp, &warnings); ok {
 			dbDir = filtered
 		}
 	}
@@ -87,7 +89,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	// osv-scanner only logs that and may still exit cleanly, which would silently skip those
 	// packages, so fetch what it named and run once more against the full databases.
 	if need := missingDBs(stderr); len(need) > 0 {
-		if missing := o.ensureDBs(ctx, need); len(missing) > 0 {
+		if missing := o.ensureDBs(ctx, need, &warnings); len(missing) > 0 {
 			return notChecked(tool, "%s", strings.Join(missing, "; "))
 		}
 		stdout, stderr, code, err = o.osv(ctx, bin, root, o.dbDir)
@@ -113,7 +115,9 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if code == osvExitVulns && len(findings) == 0 {
 		return notChecked(tool, "osv-scanner reported vulnerabilities but none could be parsed")
 	}
-	return done(tool, findings, engine.CategoryDependency)
+	r := done(tool, findings, engine.CategoryDependency)
+	r.Reason = strings.Join(warnings, "; ")
+	return r
 }
 
 // osv runs osv-scanner --offline against the databases in dbDir. --offline means it matches
@@ -153,7 +157,7 @@ const maxListRounds = 8
 //  3. the real scan runs against them and gets the same matches.
 //
 // Any doubt returns ok=false and the caller uses the full databases.
-func (o *OSV) filteredDB(ctx context.Context, bin, root, tmp string) (string, bool) {
+func (o *OSV) filteredDB(ctx context.Context, bin, root, tmp string, warnings *[]string) (string, bool) {
 	f, ok := o.db.(filterDB)
 	if !ok {
 		return "", false
@@ -194,7 +198,7 @@ func (o *OSV) filteredDB(ctx context.Context, bin, root, tmp string) (string, bo
 		ecos = append(ecos, eco)
 	}
 	sort.Strings(ecos)
-	if missing := o.ensureDBs(ctx, ecos); len(missing) > 0 {
+	if missing := o.ensureDBs(ctx, ecos, warnings); len(missing) > 0 {
 		return "", false // the full run hits the same gap and reports not_checked
 	}
 	filtered := filepath.Join(tmp, "filtered")
@@ -256,15 +260,18 @@ func nameVariants(n string) []string {
 
 // ensureDBs makes each ecosystem's database available. A refresh failure with an older copy on
 // disk is a warning (the scan still runs, on older data); no copy at all is returned as a reason.
-func (o *OSV) ensureDBs(ctx context.Context, ecosystems []string) []string {
+func (o *OSV) ensureDBs(ctx context.Context, ecosystems []string, warnings *[]string) []string {
 	var missing []string
 	for _, eco := range ecosystems {
 		err := o.db.Ensure(ctx, eco)
 		switch {
 		case err == nil:
 		case errors.Is(err, toolchain.ErrVulnDBStale):
-			if o.warn != nil {
-				fmt.Fprintf(o.warn, "shipwise: warning: %v\n", err)
+			if !slices.Contains(*warnings, err.Error()) {
+				*warnings = append(*warnings, err.Error())
+				if o.warn != nil {
+					fmt.Fprintf(o.warn, "shipwise: warning: %v\n", err)
+				}
 			}
 		default:
 			missing = append(missing, err.Error())

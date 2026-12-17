@@ -87,13 +87,16 @@ func fixUpgrade(ctx context.Context, r upgradeRun, stdout, stderr io.Writer) int
 	}
 
 	fmt.Fprintf(stdout, "\nVerified change to write (%s):\n\n", strings.Join(up.Changed, ", "))
-	showPatch(stdout, up.Patch)
+	if err := showPatch(stdout, up.Patch); err != nil {
+		fmt.Fprintf(stderr, "shipwise fix: cannot preview full upgrade: %v\n", err)
+		return ExitNotKept
+	}
 	if !r.yes && !confirm(r.in, stdout, fmt.Sprintf("\nWrite these changes to %s? [y/N] ", strings.Join(up.Changed, ", "))) {
 		fmt.Fprintln(stdout, "Not written. Nothing was changed in your project.")
 		return ExitNotKept
 	}
 
-	u, err := fixproof.Apply(ctx, r.root, up.Patch, fixproof.ApplyOptions{AllowDirty: r.allowDirty, JournalDir: journalDir})
+	u, err := up.Apply(ctx, r.root, fixproof.ApplyOptions{AllowDirty: r.allowDirty, JournalDir: journalDir})
 	switch {
 	case errors.Is(err, fixproof.ErrRestoreFailed):
 		fmt.Fprintf(stderr, "\nshipwise fix: %v\nYour files may still contain the change. Run `shipwise fix --recover` to restore them.\n", err)
@@ -123,23 +126,27 @@ func fixUpgrade(ctx context.Context, r upgradeRun, stdout, stderr io.Writer) int
 
 // showPatch prints a diff, cutting long ones short. The full diff then goes to a temp file whose
 // path is printed, so the user can read everything they are asked to approve.
-func showPatch(w io.Writer, patch []byte) {
+func showPatch(w io.Writer, patch []byte) error {
 	lines := strings.SplitAfter(string(patch), "\n")
 	if len(lines) <= maxShownDiffLines {
-		w.Write(patch)
-		return
-	}
-	for _, l := range lines[:maxShownDiffLines] {
-		io.WriteString(w, l)
+		_, err := w.Write(patch)
+		return err
 	}
 	f, err := os.CreateTemp("", "shipwise-fix-*.diff")
-	if err == nil {
-		_, err = f.Write(patch)
-		f.Close()
-	}
 	if err != nil {
-		fmt.Fprintf(w, "… %d more lines (could not save the full diff: %v)\n", len(lines)-maxShownDiffLines, err)
-		return
+		return err
 	}
-	fmt.Fprintf(w, "… %d more lines. Full diff: %s\n", len(lines)-maxShownDiffLines, f.Name())
+	_, err = f.Write(patch)
+	if err := errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	for _, line := range lines[:maxShownDiffLines] {
+		if _, err := io.WriteString(w, line); err != nil {
+			os.Remove(f.Name())
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(w, "… %d more lines. Full diff: %s\n", len(lines)-maxShownDiffLines, f.Name())
+	return err
 }

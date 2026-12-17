@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/Ayesha-Ramzan/shipwise/internal/detect"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 )
 
@@ -37,7 +39,9 @@ type Options struct {
 	ScanTimeout time.Duration // per scanner; 0 = engine.DefaultTimeout
 	// Targets are finding IDs (from the baseline) the change is meant to fix. Each must be fixed,
 	// verified by a re-run of its tool, for the outcome to be proven.
-	Targets []string
+	Targets        []string
+	BaselineChecks []engine.Result
+	lineMaps       map[string][]lineShift
 }
 
 // Step is one build or test command and its honest outcome.
@@ -92,16 +96,29 @@ func VerifyWith(ctx context.Context, p engine.Project, changedFiles []string, ba
 		opts.Scanners = engine.Registered()
 	}
 	var o Outcome
-	for _, s := range detectSuites(p.Root) {
-		if b := s.build(changedFiles); b != nil {
-			o.Builds = append(o.Builds, runStep(ctx, p.Root, opts.Timeout, *b, nil))
+	dirs, discoveryErr := detect.ProjectDirs(ctx, p.Root)
+	for _, dir := range dirs {
+		root := filepath.Join(p.Root, dir)
+		changed := pathsInSuite(dir, changedFiles)
+		if dir != "." && len(changed) == 0 && opts.Mode == ModeQuick {
+			continue
 		}
-		o.Tests = append(o.Tests, runTests(ctx, p.Root, opts, s, changedFiles))
+		for _, s := range detectSuites(root, p.Root) {
+			if b := s.build(changed); b != nil {
+				o.Builds = append(o.Builds, inSuite(dir, runStep(ctx, root, opts.Timeout, *b, nil)))
+			}
+			if node, ok := s.(nodeSuite); !ok || !node.delegatesTests() {
+				o.Tests = append(o.Tests, inSuite(dir, runTests(ctx, root, opts, s, changed)))
+			}
+		}
+	}
+	if discoveryErr != nil {
+		o.Tests = append(o.Tests, Step{Name: "test discovery", Status: engine.StatusNotChecked, Reason: discoveryErr.Error(), Passed: -1, Failed: -1})
 	}
 	if ctx.Err() == nil {
 		o.Scan.Results = engine.RunWithTimeout(ctx, p, opts.Scanners, opts.ScanTimeout)
 	}
-	compareScan(&o, changedFiles, baseline)
+	compareScan(&o, baseline, opts)
 	judge(&o, ctx, baseline, opts.Targets)
 	return o
 }
@@ -135,15 +152,44 @@ func runTests(ctx context.Context, root string, opts Options, s suite, changed [
 // reasonNoTests marks a run that selected zero tests; only then does selection fall back.
 const reasonNoTests = "no tests ran"
 
-// RunTestSuites runs the full suite for each ecosystem detected at root.
+func pathsInSuite(dir string, changed []string) []string {
+	if dir == "." {
+		return changed
+	}
+	var paths []string
+	for _, path := range changed {
+		if rel, ok := strings.CutPrefix(path, filepath.ToSlash(dir)+"/"); ok {
+			paths = append(paths, rel)
+		}
+	}
+	return paths
+}
+
+func inSuite(dir string, step Step) Step {
+	if dir != "." {
+		step.Name += " in " + filepath.ToSlash(dir)
+	}
+	return step
+}
+
+// RunTestSuites runs the full suite at each discovered package root.
 func RunTestSuites(ctx context.Context, root string, timeout time.Duration) []Step {
 	if timeout <= 0 {
 		timeout = DefaultCommandTimeout
 	}
 	opts := Options{Mode: ModeDeep, Timeout: timeout}
+	dirs, err := detect.ProjectDirs(ctx, root)
 	var steps []Step
-	for _, s := range detectSuites(root) {
-		steps = append(steps, runTests(ctx, root, opts, s, nil))
+	for _, dir := range dirs {
+		suiteRoot := filepath.Join(root, dir)
+		for _, s := range detectSuites(suiteRoot, root) {
+			if node, ok := s.(nodeSuite); !ok || !node.delegatesTests() {
+				steps = append(steps, inSuite(dir, runTests(ctx, suiteRoot, opts, s, nil)))
+			}
+		}
+	}
+	if err != nil {
+		steps = append(steps, Step{Name: "test discovery", Status: engine.StatusNotChecked, Reason: err.Error(), Passed: -1, Failed: -1})
 	}
 	return steps
 }
@@ -196,78 +242,69 @@ func runStep(ctx context.Context, root string, timeout time.Duration, c command,
 	return st
 }
 
-// group identifies "the same problem" across a code change. Lines shift when code is edited, so
-// Key() (which includes the line) would report a moved finding as fixed plus new.
-type group struct{ tool, rule, file string }
+type findingSite struct {
+	tool, rule, file, subject string
+	line, column              int
+}
 
-func groupOf(f engine.Finding) group { return group{f.Tool, f.RuleID, f.Location.File} }
+func siteOf(f engine.Finding) findingSite {
+	return findingSite{f.Tool, f.RuleID, f.Location.File, f.Subject, f.Location.Line, f.Location.Column}
+}
 
-func compareScan(o *Outcome, changed []string, baseline []engine.Finding) {
-	inChanged := map[string]bool{}
-	for _, c := range changed {
-		inChanged[c] = true
-	}
+func compareScan(o *Outcome, baseline []engine.Finding, opts Options) {
 	ran := map[string]bool{}
 	for _, r := range o.Scan.Results {
 		if r.Status == engine.StatusPass || r.Status == engine.StatusFail {
 			ran[r.Tool] = true
 		}
 	}
-
-	before := map[group][]engine.Finding{}
-	for _, f := range baseline {
-		if inChanged[f.Location.File] {
-			before[groupOf(f)] = append(before[groupOf(f)], f)
-		}
-	}
-	after := map[group][]engine.Finding{}
+	remaining := map[findingSite]int{}
+	var after []engine.Finding
 	for _, r := range o.Scan.Results {
 		for _, f := range r.Findings {
-			if inChanged[f.Location.File] {
-				after[groupOf(f)] = append(after[groupOf(f)], f)
-			}
+			after = append(after, f)
+			remaining[siteOf(f)]++
 		}
 	}
 
-	keys := slices.Collect(func(yield func(group) bool) {
-		for g := range before {
-			if !yield(g) {
-				return
-			}
-		}
-		for g := range after {
-			if _, dup := before[g]; !dup && !yield(g) {
-				return
-			}
-		}
-	})
-	slices.SortFunc(keys, func(a, b group) int {
-		return strings.Compare(a.tool+"\x00"+a.file+"\x00"+a.rule, b.tool+"\x00"+b.file+"\x00"+b.rule)
-	})
-	for _, g := range keys {
-		b, a := before[g], after[g]
-		if !ran[g.tool] {
-			// Its tool did not run again: absence proves nothing.
-			o.Unverified = append(o.Unverified, b...)
+	matched := map[findingSite]int{}
+	for _, f := range baseline {
+		if !ran[f.Tool] {
+			o.Unverified = append(o.Unverified, f)
 			continue
 		}
-		if len(b) > len(a) {
-			o.Fixed = append(o.Fixed, b[len(a):]...)
-		}
-		if len(a) > len(b) {
-			o.Introduced = append(o.Introduced, a[len(b):]...)
+		site := siteOf(f)
+		site.line = remapLine(opts.lineMaps[site.file], site.line)
+		if site.line >= 0 && remaining[site] > 0 {
+			remaining[site]--
+			matched[site]++
+		} else {
+			o.Fixed = append(o.Fixed, f)
 		}
 	}
-
+	for _, f := range after {
+		site := siteOf(f)
+		if matched[site] > 0 {
+			matched[site]--
+		} else {
+			o.Introduced = append(o.Introduced, f)
+		}
+	}
 	switch {
 	case len(ran) == 0:
 		o.Scan.Status, o.Scan.Reason = engine.StatusNotChecked, "no scanner ran"
 	case len(o.Introduced) > 0:
-		o.Scan.Status, o.Scan.Reason = engine.StatusFail, fmt.Sprintf("%d new findings in the changed files", len(o.Introduced))
+		o.Scan.Status, o.Scan.Reason = engine.StatusFail, fmt.Sprintf("%d new findings across the project", len(o.Introduced))
 	case len(o.Unverified) > 0:
 		o.Scan.Status, o.Scan.Reason = engine.StatusNotChecked, fmt.Sprintf("%d earlier findings could not be re-checked (their scanner did not run)", len(o.Unverified))
 	default:
 		o.Scan.Status = engine.StatusPass
+		for _, before := range opts.BaselineChecks {
+			if before.Status != engine.StatusNotChecked && !ran[before.Tool] {
+				o.Scan.Status, o.Scan.Reason = engine.StatusNotChecked, fmt.Sprintf("baseline check %s did not complete on the candidate", before.Tool)
+				break
+			}
+		}
 	}
 }
 
@@ -303,18 +340,10 @@ func judge(o *Outcome, ctx context.Context, baseline []engine.Finding, targets [
 	if o.Scan.Status != engine.StatusPass {
 		why = append(why, "re-scan "+string(o.Scan.Status)+": "+o.Scan.Reason)
 	}
-	// Within a group, which copy counts as "fixed" is arbitrary, so a target is fixed when its
-	// group shrank.
-	fixed := map[group]bool{}
-	for _, f := range o.Fixed {
-		fixed[groupOf(f)] = true
-	}
 	for _, id := range targets {
-		i := slices.IndexFunc(baseline, func(f engine.Finding) bool { return f.ID == id })
-		switch {
-		case i < 0:
+		if !slices.ContainsFunc(baseline, func(f engine.Finding) bool { return f.ID == id }) {
 			why = append(why, fmt.Sprintf("target finding %s is not in the baseline scan", id))
-		case !fixed[groupOf(baseline[i])]:
+		} else if !slices.ContainsFunc(o.Fixed, func(f engine.Finding) bool { return f.ID == id }) {
 			why = append(why, fmt.Sprintf("target finding %s is not fixed", id))
 		}
 	}

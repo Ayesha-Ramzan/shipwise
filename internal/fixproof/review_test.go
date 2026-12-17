@@ -70,8 +70,8 @@ func TestApplyRestoreFailureIsReported(t *testing.T) {
 	}
 }
 
-// #4 via Prove: verification failed and the restore failed.
-func TestProveRestoreFailure(t *testing.T) {
+// A failed proof leaves the original tree alone even when it cannot be written.
+func TestFailedProofDoesNotNeedWritableProject(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -82,13 +82,13 @@ func TestProveRestoreFailure(t *testing.T) {
 	defer func() { verifyHook = nil }()
 	opts := ProveOptions{Apply: ApplyOptions{JournalDir: t.TempDir()}, Verify: Options{Scanners: []engine.Scanner{scanStub{}}}}
 	proof, err := Prove(context.Background(), engine.Project{Root: root}, calcPatch("func Add(a, b int) int { return a * b }\n"), nil, opts)
-	if !errors.Is(err, ErrRestoreFailed) || proof.Kept || len(proof.Changed) == 0 {
-		t.Fatalf("Prove = %+v, %v; want ErrRestoreFailed", proof, err)
+	if err != nil || proof.Kept || proof.Outcome.Proven || len(proof.Changed) == 0 {
+		t.Fatalf("Prove = %+v, %v; want failed proof with no write error", proof, err)
 	}
 }
 
-// #5: a kept fix whose journal cannot be removed must say so, distinctly from a failed restore.
-func TestProveJournalLeft(t *testing.T) {
+// A successful proof must still refuse to write if the original journal cannot be created.
+func TestProvenPatchRequiresWritableJournal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -99,8 +99,8 @@ func TestProveJournalLeft(t *testing.T) {
 	defer func() { verifyHook = nil }()
 	opts := ProveOptions{Apply: ApplyOptions{JournalDir: jdir}, Verify: Options{Scanners: []engine.Scanner{scanStub{}}}}
 	proof, err := Prove(context.Background(), engine.Project{Root: root}, calcPatch("func Add(a, b int) int { return b + a }\n"), nil, opts)
-	if !errors.Is(err, ErrJournalLeft) || errors.Is(err, ErrRestoreFailed) || !proof.Kept {
-		t.Fatalf("Prove = kept %v, %v; want kept with ErrJournalLeft", proof.Kept, err)
+	if err == nil || proof.Kept || proof.Outcome.Proven {
+		t.Fatalf("Prove = %+v, %v; want journal creation failure with no kept patch", proof, err)
 	}
 }
 

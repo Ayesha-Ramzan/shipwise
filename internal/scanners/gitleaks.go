@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -12,25 +13,35 @@ import (
 
 // Gitleaks finds hard-coded secrets in the files of the project (not its git history).
 type Gitleaks struct {
-	ensure ensureFunc
-	run    runFunc
+	ensure  ensureFunc
+	run     runFunc
+	history bool
 }
 
 // NewGitleaks returns the Gitleaks scanner backed by the pinned, verified binary.
 func NewGitleaks() *Gitleaks { return &Gitleaks{ensure: defaultEnsure, run: runArgv} }
 
-func (g *Gitleaks) Name() string { return "gitleaks" }
+func (g *Gitleaks) Name() string {
+	if g.history {
+		return "gitleaks-history"
+	}
+	return "gitleaks"
+}
 
 // Applies is always true: a secret can sit in any file of any stack.
 func (g *Gitleaks) Applies(engine.Project) bool { return true }
 
 func (g *Gitleaks) Scan(ctx context.Context, p engine.Project) engine.Result {
-	const tool = "gitleaks"
+	tool := g.Name()
+	if g.history && !engine.ScanOptionsFrom(ctx).History {
+		return engine.Result{Tool: tool, Status: engine.StatusNotChecked, Categories: []engine.Category{engine.CategorySecret},
+			Reason: "run shipwise scan --history to check local Git history"}
+	}
 	root, err := absRoot(p.Root)
 	if err != nil {
 		return notChecked(tool, "cannot resolve project root: %v", err)
 	}
-	bin, err := g.ensure(ctx, tool)
+	bin, err := g.ensure(ctx, "gitleaks")
 	if err != nil {
 		return notChecked(tool, "gitleaks not available: %v", err)
 	}
@@ -52,20 +63,36 @@ func (g *Gitleaks) Scan(ctx context.Context, p engine.Project) engine.Result {
 		"--log-level", "error",
 		"--exit-code", "0",
 	}
-	_, stderr, code, err := g.run(ctx, command{bin: bin, args: args})
+	if g.history {
+		args[0] = "git"
+		args = append(args, "--log-opts=--all --no-ext-diff --no-textconv")
+	}
+	_, stderr, code, err := g.run(ctx, command{bin: bin, args: args, env: []string{"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0"}})
 	if err != nil {
 		return notChecked(tool, "gitleaks did not finish: %v", err)
 	}
 	if code != 0 {
 		return notChecked(tool, "gitleaks exited with code %d: %s", code, stderrTail(stderr))
 	}
-	data, err := os.ReadFile(report)
+	f, err := os.Open(report)
 	if err != nil {
 		return notChecked(tool, "gitleaks wrote no report: %v", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxScannerOutput+1))
+	if err != nil || len(data) > maxScannerOutput {
+		return notChecked(tool, "gitleaks report could not be read within the size limit")
 	}
 	findings, err := parseGitleaks(data, root)
 	if err != nil {
 		return notChecked(tool, "%v", err)
+	}
+	if g.history {
+		for i := range findings {
+			f := &findings[i]
+			f.Tool = tool
+			f.ID = tool + "|" + f.ID + "|" + f.Subject
+		}
 	}
 	return done(tool, findings, engine.CategorySecret)
 }
@@ -78,6 +105,7 @@ type gitleaksLeak struct {
 	File        string `json:"File"`
 	StartLine   int    `json:"StartLine"`
 	StartColumn int    `json:"StartColumn"`
+	Commit      string `json:"Commit"`
 }
 
 func parseGitleaks(data []byte, root string) ([]engine.Finding, error) {
@@ -103,6 +131,7 @@ func parseGitleaks(data []byte, root string) ([]engine.Finding, error) {
 			Severity: engine.SeverityHigh,
 			Category: engine.CategorySecret,
 			Location: engine.Location{File: file, Line: l.StartLine, Column: l.StartColumn},
+			Subject:  l.Commit,
 			CWE:      []string{"CWE-798"},
 			OWASP:    []string{"A07:2021"},
 		})

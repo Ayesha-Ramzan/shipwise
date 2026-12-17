@@ -23,6 +23,7 @@ func TestReportCommands(t *testing.T) {
 	scanners := []engine.Scanner{stub{name: "stub", res: engine.Result{Status: engine.StatusFail, Findings: []engine.Finding{f}}}}
 	for _, tc := range []struct{ format, expected string }{
 		{"html", "<!DOCTYPE html>"},
+		{"markdown", "**Location** app.js:1"},
 		{"sarif", `"version": "2.1.0"`},
 	} {
 		var out, errs bytes.Buffer

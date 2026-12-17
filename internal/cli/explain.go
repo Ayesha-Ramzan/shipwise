@@ -19,6 +19,7 @@ func Explain(ctx context.Context, args []string, scanners []engine.Scanner, stdo
 		fmt.Fprintln(stderr, "Usage: shipwise explain [flags] <finding-id|rule-id> [path]")
 		fs.PrintDefaults()
 	}
+	online := fs.Bool("online", false, "allow scanner and advisory downloads")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return ExitOK
@@ -33,6 +34,7 @@ func Explain(ctx context.Context, args []string, scanners []engine.Scanner, stdo
 	if !ok {
 		return ExitUsage
 	}
+	ctx = engine.WithScanOptions(ctx, engine.ScanOptions{Offline: !*online})
 	results := engine.RunWithTimeout(ctx, p, scanners, *timeout)
 	rep := report.Build(p, results, engine.Score(results), report.Options{})
 	findings := mcp.MatchingFindings(rep, fs.Arg(0), true)

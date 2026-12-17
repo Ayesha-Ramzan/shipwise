@@ -37,7 +37,14 @@ func (r Roots) Resolve(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return realDir(real)
+	info, err := os.Stat(real)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%q is not a directory", path)
+	}
+	return real, nil
 }
 
 // ResolveEntry resolves a directory or regular file confined to the configured roots.

@@ -1,6 +1,7 @@
 package fixproof
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 )
@@ -253,4 +254,51 @@ func replaceAll(a, b []string) []edit {
 		out = append(out, edit{opInsert, l})
 	}
 	return out
+}
+
+// lineShift describes a changed run without storing one entry per line in a file.
+type lineShift struct {
+	start              int // first old line affected
+	oldCount, newCount int
+}
+
+func mapEditedLines(before, after []byte) []lineShift {
+	if bytes.Equal(before, after) {
+		return nil
+	}
+	var shifts []lineShift
+	var current *lineShift
+	old := 1
+	for _, op := range diffLines(splitLines(string(before)), splitLines(string(after))) {
+		if op.kind == opEqual {
+			current = nil
+			old++
+			continue
+		}
+		if current == nil {
+			shifts = append(shifts, lineShift{start: old})
+			current = &shifts[len(shifts)-1]
+		}
+		if op.kind == opDelete {
+			current.oldCount++
+			old++
+		} else {
+			current.newCount++
+		}
+	}
+	return shifts
+}
+
+func remapLine(shifts []lineShift, line int) int {
+	delta := 0
+	for _, change := range shifts {
+		if line < change.start {
+			break
+		}
+		if line < change.start+change.oldCount {
+			return -1 // a modified or removed line cannot identify the same finding
+		}
+		delta += change.newCount - change.oldCount
+	}
+	return line + delta
 }
