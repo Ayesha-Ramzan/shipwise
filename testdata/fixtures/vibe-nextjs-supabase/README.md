@@ -18,6 +18,10 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | supabase | `supabase/migrations/0001_init.sql` | rule `supabase/table-without-rls` (V2: the `notes` table has no `enable row level security`) |
 | idor | `app/api/notes/[id]/route.js` | rule `idor/unscoped-id-access`, title contains `heuristic` (V3: GET and DELETE look up `notes` by the request id with no owner check) |
 | registry | `package.json` | rule `registry/package-not-found`, title contains `@shipwise-fixture/react-auth-helperz` (V4: package does not exist in the npm registry; online only) |
+| placeholder | `app/api/login/route.js` | rule `placeholder/stub-auth`, title contains `always returns true` (V5: `checkPassword` accepts everyone) |
+| placeholder | `app/api/login/route.js` | rule `placeholder/hardcoded-credential`, title contains `ADMIN_PASSWORD` (V5: hard-coded admin password) |
+| placeholder | `app/api/login/route.js` | rule `placeholder/todo-in-production` (V5: TODO left in the auth function) |
+| placeholder | `app/api/notes/route.js` | rule `placeholder/stack-trace-to-client` (V5: error stack trace returned to the client) |
 
 Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route` for
 `POST /api/notes` (`app/api/notes/route.js` exports `POST`) or for `/api/notes/export`
@@ -29,8 +33,6 @@ Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route`
 
 | ID | Flaw | Where |
 |---|---|---|
-| V5 | Placeholder auth (`return true`, `TODO`) and a hard-coded admin password | `app/api/login/route.js` |
-| V5 | Error stack trace returned to the client | `app/api/notes/route.js` |
 | V6 | Stripe webhook without `constructEvent` signature check | `app/api/stripe/webhook/route.js` |
 | V6 | No rate limit on login and on the AI endpoint (no auth either) | `app/api/login/route.js`, `app/api/chat/route.js` |
 | V7 | Validation only in the browser (zod); the API inserts the raw body | `app/notes/page.jsx`, `app/api/notes/route.js` |

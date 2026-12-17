@@ -144,6 +144,10 @@ var fixtures = []struct {
 			{Tool: "supabase", Category: "security", File: "supabase/migrations/0001_init.sql", Rule: "supabase/table-without-rls"},
 			{Tool: "idor", Category: "security", File: "app/api/notes/[id]/route.js", Rule: "idor/unscoped-id-access", Title: "heuristic"},
 			{Tool: "registry", Category: "dependency", File: "package.json", Rule: "registry/package-not-found", Title: "@shipwise-fixture/react-auth-helperz"},
+			{Tool: "placeholder", Category: "security", File: "app/api/login/route.js", Rule: "placeholder/stub-auth", Title: "always returns true"},
+			{Tool: "placeholder", Category: "secret", File: "app/api/login/route.js", Rule: "placeholder/hardcoded-credential", Title: "ADMIN_PASSWORD"},
+			{Tool: "placeholder", Category: "bug", File: "app/api/login/route.js", Rule: "placeholder/todo-in-production"},
+			{Tool: "placeholder", Category: "security", File: "app/api/notes/route.js", Rule: "placeholder/stack-trace-to-client"},
 		},
 		// #60: app/api/notes/route.js exports POST and [id]/route.js serves /api/notes/<anything>,
 		// so no API call in this app may be reported as "without a route" except /api/reports/export.
@@ -152,8 +156,6 @@ var fixtures = []struct {
 			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
 		},
 		gaps: []string{
-			"V5 placeholder auth returns true + hard-coded admin password (app/api/login/route.js)",
-			"V5 stack trace sent to the client (app/api/notes/route.js)",
 			"V6 Stripe webhook without signature check (app/api/stripe/webhook/route.js)",
 			"V6 no rate limit on login and AI endpoints (app/api/login, app/api/chat)",
 			"V7 validation only in the browser; API inserts the raw body (app/api/notes/route.js)",
