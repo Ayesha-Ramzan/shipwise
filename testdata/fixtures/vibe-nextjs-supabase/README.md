@@ -16,6 +16,7 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | clientsecret | `.env.local` | rule `clientsecret/public-env-secret` (V1: secret keys in `NEXT_PUBLIC_*` variables are bundled into the browser) |
 | supabase | `lib/supabase.js` | rule `supabase/service-role-client` (V2: the `service_role` key is used in client code and bypasses all row level security) |
 | supabase | `supabase/migrations/0001_init.sql` | rule `supabase/table-without-rls` (V2: the `notes` table has no `enable row level security`) |
+| idor | `app/api/notes/[id]/route.js` | rule `idor/unscoped-id-access`, title contains `heuristic` (V3: GET and DELETE look up `notes` by the request id with no owner check) |
 
 Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route` for
 `POST /api/notes` (`app/api/notes/route.js` exports `POST`) or for `/api/notes/export`
@@ -27,7 +28,6 @@ Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route`
 
 | ID | Flaw | Where |
 |---|---|---|
-| V3 | IDOR: note read and deleted by the URL id, no check that it belongs to the user | `app/api/notes/[id]/route.js` |
 | V4 | Dependency on a package that does not exist (hallucinated name) | `package.json` |
 | V5 | Placeholder auth (`return true`, `TODO`) and a hard-coded admin password | `app/api/login/route.js` |
 | V5 | Error stack trace returned to the client | `app/api/notes/route.js` |
