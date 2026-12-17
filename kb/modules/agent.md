@@ -8,7 +8,8 @@ updated: 2026-12-09
 
 ## Code map
 <!-- one line per main file: path — what it does. Keep current in every PR. -->
-- `internal/mcp/server.go` — `New(Config)` builds the MCP server and its tools; `Main` = `shipwise mcp [--root dir]... [--timeout d]` over stdio; per-project scan cache; `filterResults` for `categories`.
+- `internal/mcp/server.go` — `New(Config)` builds the MCP server and its tools; `Main` = `shipwise mcp [--root dir]... [--timeout d]` over stdio; per-project scan cache; `scanReport` runs a full scan (cached unfiltered); `filterResults` for `categories`.
+- `internal/mcp/scan.go` — compact `scan` output (`ScanSummary`): score, counts, top 5 root causes (grouped by tool+rule, worst first), finding ids, not_checked reasons; hard 8 KiB cap enforced by `fitScanSummary` with omitted counts.
 - `internal/mcp/paths.go` — `Roots` allow-list: `Resolve(path)` → real (symlink-free) directory inside a root, else error.
 - `internal/mcp/checklist.go` — OWASP Top 10 2021 mapping (`buildChecklist`) and the `coverage` table (which tool can make an item pass).
 - `internal/mcp/explain.go` — `explain_finding` result: finding + ±5-line excerpt, confined to the project.
@@ -30,7 +31,7 @@ MCP tools (JSON in, structured JSON out). All are read-only (`readOnlyHint`) exc
 | Tool | Input | Output |
 |---|---|---|
 | `detect_stack` | `{path?}` | `engine.Project` |
-| `scan` | `{path?, categories?: [security, secret, dependency, bug, complexity, config, test, deploy]}` | `report.Report` (the `scan --format json` document, schema v1) |
+| `scan` | `{path?, categories?: [security, secret, dependency, bug, complexity, config, test, deploy]}` | `ScanSummary`: `{schema_version, project, score, summary, root_causes[≤5: tool, rule_id, severity, category, count, title, finding_id], finding_ids, not_checked[{tool, reason}], truncated?, omitted?, note?}`, always ≤ 8 KiB JSON; full detail per id via `explain_finding` |
 | `security_checklist` | `{path?}` | `{project, edition, note, items: [{id, name, status, checked_by[], findings[], reason?}], summary}` |
 | `explain_finding` | `{path?, finding_id}` | `{finding, excerpt: [{number, text}], excerpt_note?}` |
 | `verify_fix` | `{path?, patch, finding_ids?, keep? (false), mode?: default\|quick\|deep, timeout? ("10m", max 30m)}` | `{verdict, proven, kept, restored, proof: fixproof.Proof (scan.results emptied), score: report.Score with before}` |
@@ -67,6 +68,9 @@ go test -race ./...
 - Checklist `coverage` is deliberately narrow (gitleaks→A07, osv-scanner→A06, semgrep→A03): listing a tool there claims its silence means something. Tags from other editions (`A03:2017`) are ignored.
 - Finding file paths come from scanners; `excerpt` still re-resolves them and refuses anything outside the project (symlinks, `../`).
 - `explain_finding` looks ids up in the deduped report: an id from raw tool output that lost dedupe to a duplicate is "not found"; ids returned by `scan`/`security_checklist` always work.
+- `scan` never returns full `report.Report` (that is `shipwise scan --format json` only): the summary is capped at 8 KiB (`maxScanBytes`) by `fitScanSummary`, trimming finding ids, then not_checked entries, then root causes (and as a last resort dropping project/score categories), always recording `omitted` counts and `truncated:true`. Totals in `summary`/`score` are never changed.
+- Root causes group findings by `tool + rule_id`, ordered by severity then count; groups beyond the top 5 are counted in `omitted.root_causes`. Each root cause keeps its first finding id so `explain_finding` works even when the id list was trimmed.
+- `scanReport` caches the *unfiltered* report even when `categories` filtered the summary, so `explain_finding` and `security_checklist` can still see every finding from that scan; `lastScan` reuses the cache or runs `scanReport` unfiltered.
 - init never re-encodes a user's JSON: `mergeJSONServer` inserts text at `json.Decoder.InputOffset()`, so key order and formatting stay byte-identical. JSON with comments (JSONC) is refused, not parsed loosely.
 - TOML has no stdlib parser: init only appends `[mcp_servers.shipwise]` and refuses inline `mcp_servers = {...}` and unbalanced `"""`/`'''` (an append could land inside a string).
 - An existing `shipwise` server entry is kept even when it differs (the user may point at a specific binary); skills are Shipwise-owned and are replaced, with diff and backup.
