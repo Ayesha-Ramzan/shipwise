@@ -28,6 +28,7 @@ updated: 2026-12-17
 - 2026-12-09: repo bootstrapped. Team workflow adapted from the owner's Kraveil project (orchestrator + core, scanners, agent, report, qa); team guard suite 160/160. Go module skeleton with the shared contract `internal/engine` (`Finding`, `Scanner`, `Severity`, `Status`) and `shipwise version`.
 
 ## Verification and remaining scope
+- The application testing workflow includes the local health command and project-owned input-rejection tests. The tagged E2E suite checks that Shipwise runs an existing in-process API validation contract before attempting baseline generation.
 - 2026-12-17 follow-up: lint, build, unit tests, `-tags slow`, and the full E2E suite passed. The init preview included the new test skill. After renaming the Biome report fixture and excluding the planted Guard rule sources, the offline self-scan completed with 12 Biome notices, no high or critical findings, and two skipped checks.
 - 2026-12-11 on main: `go build ./...`, `go vet ./...`, `gofmt -l .` clean; `go test ./...` green in 7 s; `go test -tags e2e ./e2e/...` green (56 s); self-scan finds nothing.
 - Official catalog publication depends on publisher enrollment and catalog review. The local Claude Code marketplace is available from a checkout. The follow-up also adds a local HTTP health check and resolves the Tailwind warnings and OSV timeouts reproduced on the three [field samples](../vibe-field-test.md).

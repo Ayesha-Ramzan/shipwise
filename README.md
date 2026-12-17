@@ -73,7 +73,8 @@ Supported npm upgrades request separate consent for package downloads and for wr
 the verified manifest and lockfile.
 
 When Shipwise finds no tests, `shipwise test --baseline` can have your coding agent write smoke
-tests for statically discovered backend routes and frontend pages. Shipwise asks
+tests for statically discovered backend routes and frontend pages. For documented route validation,
+the baseline also asks for an in-process input-rejection smoke case. Shipwise asks
 before running the agent (`--yes` approves unattended use) and accepts `--agent claude|codex|cursor|gemini`
 (default: the first agent CLI found on PATH). The agent works in a temporary copy and may use its configured model provider.
 Shipwise applies the generated tests and any required update to an existing `package.json` test
@@ -103,8 +104,8 @@ With the Shipwise binary on your PATH, install the skills and MCP entry from a l
 /plugin install shipwise@shipwise-tools
 ```
 
-The branch preview is available from `Ayesha-Ramzan/shipwise#agent/skillpack-scan-baseline`. Build
-Shipwise from the same checkout to use its latest CLI commands.
+The GitHub marketplace source is `Ayesha-Ramzan/shipwise`. Build Shipwise from the same checkout
+to use its latest CLI commands.
 The manifest uses the local Shipwise binary, and the existing release process distributes that
 binary separately. Public catalog submission depends on repository access, publisher enrollment
 and catalog review. [Claude Code marketplace documentation](https://code.claude.com/docs/en/plugins/create-marketplace)

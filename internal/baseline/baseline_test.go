@@ -139,6 +139,7 @@ func TestPrompt(t *testing.T) {
 		"GET /api/health (app.js:2)", "/notes/: (app/notes/[id]/page.jsx)",
 		"Write test files only", "only its scripts.test value", "Do not install packages",
 		"do not use the network", "do not skip tests", "only if every test runs and passes",
+		"in-process test", "documented response", "validation contract was unclear",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)

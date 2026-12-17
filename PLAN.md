@@ -58,7 +58,7 @@ Ideas we take (reimplemented, not copied): false-positive filtering (VulnSink), 
 | 2 ✅ | `shipwise mcp` + `shipwise init` + skills pack | agent |
 | 3 ✅ | `shipwise fix` with fix proof; smart test selection | core |
 | 4 ✅ | **Shipwise Guard** (`shipwise guard`): scan MCP servers, skills and agent configs before trusting them (`--live` sandbox, tool shadowing, lock) | all |
-| 5 ◐ | cross-layer analysis ✅, deploy checks ✅, browser smoke ✅ (Playwright), approval-gated baseline test generation ✅, before/after HTML report ✅, local read-only health checks ✅; project-specific negative-path tests remain a separate roadmap item | scanners, report |
+| 5 ✅ | cross-layer analysis ✅, deploy checks ✅, browser smoke ✅ (Playwright), approval-gated baseline test generation ✅, before/after HTML report ✅, local read-only health checks ✅; project-owned in-process validation smoke cases ✅ | scanners, report |
 | 6 ◐ | release ✅ (v0.1.0 published, goreleaser, signing, install script); Claude Code marketplace manifests ✅; public catalog listing needs publisher access and review | qa |
 | 7 ✅ | local Guard registry ✅ (`shipwise registry build`, 30-day hold, disclosure policy); no hosting by the owner's decision | qa, report |
 

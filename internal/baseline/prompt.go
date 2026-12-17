@@ -22,6 +22,9 @@ func Prompt(d Discovery) string {
 	b.WriteString("- Write fast, deterministic, offline smoke tests: every backend route and frontend page below needs at least one test " +
 		"that loads, imports or calls it enough to catch a missing or broken route or page. " +
 		"Mock external services and databases; do not skip tests or weaken assertions.\n")
+	b.WriteString("- Where a route already documents an input validation rule, add an in-process test for one ordinary invalid input, " +
+		"such as an omitted required field. Assert the documented response using the project's handler or test client with local fixtures. " +
+		"Summarize routes whose validation contract was unclear.\n")
 	b.WriteString("- Do not delete existing files. Do not create runner config files unless they are test files.\n")
 	b.WriteString("- Shipwise will run the project's own test suite in this same copy and keep the generated files only if every test runs and passes.\n\n")
 
