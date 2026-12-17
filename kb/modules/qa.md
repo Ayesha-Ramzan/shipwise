@@ -10,6 +10,7 @@ updated: 2026-12-09
 <!-- one line per main file: path — what it does. Keep current in every PR. -->
 - `testdata/fixtures/node-express/` — deliberately vulnerable Express app: lodash 4.17.15 (lockfile), SQL injection, fake AWS key ID. README = expected findings. `npm test` (`node --test`, `test/users.test.js`) covers the lodash helpers in `users.js` for fix proof; passes on 4.17.15 and 4.17.21.
 - `testdata/fixtures/python-flask/` — deliberately vulnerable Flask app: flask 0.12.2, SQL injection, fake GitLab token. README = expected findings.
+- `testdata/fixtures/vibe-nextjs-supabase/` — typical AI-built app flaws (V1–V8: client-side secrets, service_role + no RLS, IDOR, hallucinated package, placeholder auth, unsigned webhook, no rate limit, client-only validation, missing route). README = asserted findings + `gaps` (#59); e2e logs each gap as `GAP` until a check exists, then it moves to `want`.
 - `testdata/fixtures/clean-go/` — must produce zero findings and no failed check.
 - `testdata/guard/` — Shipwise Guard fixtures (static, never run): poisoned/unicode/exfil/shell-exec/rug-pull servers, configs, skills, clean servers. `README.md` = index; each fixture README = expected findings with proposed `guard/...` rule IDs.
 - `scripts/gen-guard-unicode.py` — generates `testdata/guard/unicode-hidden/` from ASCII escapes; `--check` (run by `make lint`) fails if the output is stale.
@@ -43,4 +44,5 @@ make self-scan
 - `clean-go` uses the repo's Go version in its `go` directive; osv-scanner checks that stdlib version, so a new stdlib advisory makes it fail — bump the directive.
 - The fix e2e checks "byte-for-byte unchanged" over every file outside `.git` (content + mode) and that no journal remains at `<user cache>/shipwise/fixproof/<first 8 bytes of sha256(real root)>.json`. It found #45: plain `go build ./...` writes the executable into the project root for a single main package; fixproof now builds with `-o os.DevNull` (qa fixed it under a grant, test `suites_build_test.go`). Never loosen this check to get green.
 - The fix e2e takes a few minutes (it runs real `go build/test`, scanners and npm), so it stays behind the `e2e` tag.
+- The root `.gitignore` ignores `.env.*`, so a fixture's `.env.local` is silently left out of a commit and only CI misses its findings (local e2e reads the file on disk). Add such files with `git add -f` and check `git ls-files <fixture>`.
 - The worktree guard misreads commands containing `gitleaks` or `osv-scanner scan source` (issue #4): rename scratch binaries or run them from a script file.

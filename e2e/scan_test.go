@@ -101,6 +101,9 @@ var fixtures = []struct {
 	frameworks []string
 	want       []want
 	clean      bool // must produce zero findings and no failed check
+	// gaps are planted flaws no check detects yet (#59). They are logged, never asserted; when a
+	// check lands, its line moves into want.
+	gaps []string
 }{
 	{
 		name:       "node-express",
@@ -122,6 +125,31 @@ var fixtures = []struct {
 			{Tool: "semgrep", Category: "security", File: "app.py"},
 			{Tool: "ruff", Category: "security", File: "app.py", Rule: "S608"},
 			{Tool: "ruff", Category: "security", File: "settings.py", Rule: "S105"},
+		},
+	},
+	{
+		// Typical flaws of an AI-built Next.js + Supabase app (#59). See its README.
+		name:       "vibe-nextjs-supabase",
+		languages:  []string{"javascript"},
+		frameworks: []string{"nextjs"},
+		want: []want{
+			{Tool: "gitleaks", Category: "secret", File: ".env.local", Rule: "stripe-access-token"},
+			{Tool: "osv-scanner", Category: "dependency", File: "package-lock.json", Title: "next@14.1.0"},
+			{Tool: "deploy", File: ".env.local", Rule: "deploy/env-committed"},
+			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
+		},
+		gaps: []string{
+			"FALSE POSITIVE (#60): cross-layer reports POST /api/notes without a route, but app/api/notes/route.js exports POST (Next.js app router)",
+			"V1 secret keys in NEXT_PUBLIC_ variables (.env.local) are bundled into the browser",
+			"V2 Supabase service_role key used by client code (lib/supabase.js)",
+			"V2 table created without row level security (supabase/migrations/0001_init.sql)",
+			"V3 IDOR: note read/deleted by URL id without an owner check (app/api/notes/[id]/route.js)",
+			"V4 non-existent package @shipwise-fixture/react-auth-helperz (package.json)",
+			"V5 placeholder auth returns true + hard-coded admin password (app/api/login/route.js)",
+			"V5 stack trace sent to the client (app/api/notes/route.js)",
+			"V6 Stripe webhook without signature check (app/api/stripe/webhook/route.js)",
+			"V6 no rate limit on login and AI endpoints (app/api/login, app/api/chat)",
+			"V7 validation only in the browser; API inserts the raw body (app/api/notes/route.js)",
 		},
 	},
 	{
@@ -202,6 +230,9 @@ func TestFixtures(t *testing.T) {
 				if !slices.ContainsFunc(rep.Findings, w.matches) {
 					t.Errorf("missing expected finding: %s\nfindings from %s: %s", w, w.Tool, describe(rep.Findings, w.Tool))
 				}
+			}
+			for _, g := range fx.gaps {
+				t.Logf("GAP (#59, not detected yet): %s", g)
 			}
 		})
 	}
