@@ -14,8 +14,9 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | deploy | `.env.local` | rule `deploy/env-committed` |
 | cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/reports/export` (V8: no route serves it) |
 
-Known false positive (#60): cross-layer also reports `POST /api/notes` without a route, but
-`app/api/notes/route.js` exports `POST` (the Next.js app router is not understood yet).
+Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route` for
+`POST /api/notes` (`app/api/notes/route.js` exports `POST`) or for `/api/notes/export`
+(`app/api/notes/[id]/route.js` serves any id).
 
 (`zod@3.24.2` also has an advisory today. It is not asserted, because the OSV database changes.)
 
