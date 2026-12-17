@@ -23,6 +23,30 @@ type cmdResult struct {
 	Duration time.Duration
 }
 
+// RunResult is the exported outcome of RunCommand.
+type RunResult struct {
+	Exit     int
+	Output   []byte
+	Err      error // did not run to an exit status: not found or crashed
+	Ctx      error // context.Canceled or DeadlineExceeded when that is why it stopped
+	Duration time.Duration
+}
+
+// RunCommand runs argv in dir with a timeout. It runs argv only (never a shell), gives the command
+// its own process group (killed as a whole on timeout or cancel) and caps the combined output.
+func RunCommand(ctx context.Context, dir string, timeout time.Duration, argv ...string) RunResult {
+	if len(argv) == 0 {
+		return RunResult{Exit: -1, Err: errors.New("empty command")}
+	}
+	if timeout <= 0 {
+		timeout = DefaultCommandTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	r := runArgv(cctx, dir, []string{"CI=1", "NO_COLOR=1", "FORCE_COLOR=0"}, argv...)
+	return RunResult{Exit: r.Exit, Output: r.Output, Err: r.Err, Ctx: r.Ctx, Duration: r.Duration}
+}
+
 // runArgv runs the user's own toolchain (decision #22: from PATH, argv only, never a shell). The
 // command gets its own process group, which is killed as a whole on timeout or cancel: npm and
 // pytest spawn children that would otherwise keep running and hold the output pipe open.

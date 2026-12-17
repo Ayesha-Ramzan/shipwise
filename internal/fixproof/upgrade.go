@@ -242,6 +242,14 @@ func (up UpgradeProof) Apply(ctx context.Context, root string, opts ApplyOptions
 // virtualenvs, at any depth.
 var copySkip = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true}
 
+// CopyTree copies the project at src to dst for running commands in a temporary copy. Installed
+// dependencies (node_modules, virtualenvs) are included so the copy can run the project's tests;
+// .git is skipped. Regular files keep their modes, links staying inside the project are rewritten
+// to stay inside dst, and sockets, devices and external links are skipped.
+func CopyTree(ctx context.Context, src, dst string) error {
+	return copyTree(ctx, src, dst, true)
+}
+
 // copyTree copies regular files (with their modes), directories and symlinks (as links).
 // Sockets, devices and the like are skipped.
 func copyTree(ctx context.Context, src, dst string, installed bool) error {
