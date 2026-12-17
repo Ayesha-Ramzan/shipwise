@@ -98,7 +98,7 @@ func testFile(rel string) bool {
 	}
 	for _, d := range strings.Split(path.Dir(l), "/") {
 		switch d {
-		case "test", "tests", "__tests__", "e2e", "spec", "specs", "mocks", "__mocks__":
+		case "test", "tests", "__tests__", "testdata", "e2e", "spec", "specs", "mocks", "__mocks__":
 			return true
 		}
 	}

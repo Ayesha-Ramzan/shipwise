@@ -152,6 +152,12 @@ func TestEnvDocumentation(t *testing.T) {
 			t.Fatalf("findings = %v", ruleSet(res.Findings))
 		}
 	})
+	t.Run("reads in testdata fixtures are not deployment config", func(t *testing.T) {
+		res := scan(t, map[string]string{"internal/x/testdata/rules/fixture.js": "process.env.ONLY_IN_FIXTURE;"}, []string{"javascript"}, nil)
+		if len(res.Findings) != 0 {
+			t.Fatalf("findings = %v", ruleSet(res.Findings))
+		}
+	})
 	t.Run("many missing variables are summarised", func(t *testing.T) {
 		var src strings.Builder
 		for _, n := range []string{"A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"} {
