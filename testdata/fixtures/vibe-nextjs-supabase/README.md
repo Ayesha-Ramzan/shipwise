@@ -11,6 +11,11 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 |---|---|---|
 | gitleaks | `.env.local` | rule `stripe-access-token` |
 | osv-scanner | `package-lock.json` | `next@14.1.0` |
+| deploy | `.env.local` | rule `deploy/env-committed` |
+| cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/notes/export` (V8) |
+
+Known false positive (#60): cross-layer also reports `POST /api/notes` without a route, but
+`app/api/notes/route.js` exports `POST` (the Next.js app router is not understood yet).
 
 (`zod@3.24.2` also has an advisory today. It is not asserted, because the OSV database changes.)
 
@@ -28,7 +33,6 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | V6 | Stripe webhook without `constructEvent` signature check | `app/api/stripe/webhook/route.js` |
 | V6 | No rate limit on login and on the AI endpoint (no auth either) | `app/api/login/route.js`, `app/api/chat/route.js` |
 | V7 | Validation only in the browser (zod); the API inserts the raw body | `app/notes/page.jsx`, `app/api/notes/route.js` |
-| V8 | Frontend calls `/api/notes/export`, a route that does not exist | `app/notes/page.jsx` |
 
 When a check for one of these lands, move its line from `gaps` to `want` in
 `e2e/scan_test.go` and into the first table here, with the exact tool and rule ID.

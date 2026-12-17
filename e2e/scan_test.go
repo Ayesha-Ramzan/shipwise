@@ -135,8 +135,11 @@ var fixtures = []struct {
 		want: []want{
 			{Tool: "gitleaks", Category: "secret", File: ".env.local", Rule: "stripe-access-token"},
 			{Tool: "osv-scanner", Category: "dependency", File: "package-lock.json", Title: "next@14.1.0"},
+			{Tool: "deploy", File: ".env.local", Rule: "deploy/env-committed"},
+			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
 		},
 		gaps: []string{
+			"FALSE POSITIVE (#60): cross-layer reports POST /api/notes without a route, but app/api/notes/route.js exports POST (Next.js app router)",
 			"V1 secret keys in NEXT_PUBLIC_ variables (.env.local) are bundled into the browser",
 			"V2 Supabase service_role key used by client code (lib/supabase.js)",
 			"V2 table created without row level security (supabase/migrations/0001_init.sql)",
@@ -147,7 +150,6 @@ var fixtures = []struct {
 			"V6 Stripe webhook without signature check (app/api/stripe/webhook/route.js)",
 			"V6 no rate limit on login and AI endpoints (app/api/login, app/api/chat)",
 			"V7 validation only in the browser; API inserts the raw body (app/api/notes/route.js)",
-			"V8 frontend calls /api/notes/export, which has no route (app/notes/page.jsx)",
 		},
 	},
 	{
