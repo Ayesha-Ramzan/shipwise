@@ -13,6 +13,7 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | osv-scanner | `package-lock.json` | `next@14.1.0` |
 | deploy | `.env.local` | rule `deploy/env-committed` |
 | cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/reports/export` (V8: no route serves it) |
+| cross-layer | `app/api/notes/route.js` | rule `crosslayer/client-only-validation`, title contains `POST /api/notes` (V7: the browser validates with zod but the API inserts the raw body) |
 | clientsecret | `.env.local` | rule `clientsecret/public-env-secret` (V1: secret keys in `NEXT_PUBLIC_*` variables are bundled into the browser) |
 | supabase | `lib/supabase.js` | rule `supabase/service-role-client` (V2: the `service_role` key is used in client code and bypasses all row level security) |
 | supabase | `supabase/migrations/0001_init.sql` | rule `supabase/table-without-rls` (V2: the `notes` table has no `enable row level security`) |
@@ -34,9 +35,7 @@ Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route`
 
 ## Planted flaws no check detects yet (logged as `GAP` by e2e)
 
-| ID | Flaw | Where |
-|---|---|---|
-| V7 | Validation only in the browser (zod); the API inserts the raw body | `app/notes/page.jsx`, `app/api/notes/route.js` |
+None: every flaw planted in this fixture is asserted in the first table.
 
 When a check for one of these lands, move its line from `gaps` to `want` in
 `e2e/scan_test.go` and into the first table here, with the exact tool and rule ID.

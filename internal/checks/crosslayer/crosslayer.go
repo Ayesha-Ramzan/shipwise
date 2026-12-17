@@ -3,6 +3,9 @@
 //
 //   - Frontend API calls (fetch, axios, $.ajax, XMLHttpRequest) against backend routes
 //     (Express, Flask, FastAPI): a call with no route is a broken contract.
+//   - Browser-side validation (zod/yup/joi schemas, HTML form constraints) against the backend
+//     handler that receives the body: validation that exists only in the browser is not a
+//     security boundary.
 //   - SQL tables used in source code against the tables the schema defines: a query on a table
 //     nobody created fails at runtime.
 //
@@ -30,8 +33,9 @@ import (
 const Tool = "cross-layer"
 
 const (
-	RuleCallWithoutRoute = "crosslayer/call-without-route"
-	RuleUnknownTable     = "crosslayer/unknown-table"
+	RuleCallWithoutRoute     = "crosslayer/call-without-route"
+	RuleUnknownTable         = "crosslayer/unknown-table"
+	RuleClientOnlyValidation = "crosslayer/client-only-validation"
 )
 
 // frameworks are the stacks with a layer to compare. React/Next/Vue/Svelte are frontends,
@@ -56,7 +60,7 @@ func (*Check) Applies(p engine.Project) bool {
 }
 
 func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
-	res := engine.Result{Tool: c.Name(), Categories: []engine.Category{engine.CategoryBug}}
+	res := engine.Result{Tool: c.Name(), Categories: []engine.Category{engine.CategoryBug, engine.CategorySecurity}}
 	root, err := filepath.Abs(p.Root)
 	if err != nil {
 		res.Status, res.Reason = engine.StatusNotChecked, fmt.Sprintf("cannot resolve project root: %v", err)
@@ -92,6 +96,7 @@ func (c *Check) Scan(ctx context.Context, p engine.Project) engine.Result {
 	var notes []string
 	routes, calls := apiSurface(js, py)
 	findings := missingRoutes(calls, routes)
+	findings = append(findings, clientOnlyValidation(js, routes)...)
 	if len(routes) == 0 || len(calls) == 0 {
 		notes = append(notes, fmt.Sprintf("API calls compared with routes: %d call(s), %d route(s) found; a side with none is not checked", len(calls), len(routes)))
 	}
