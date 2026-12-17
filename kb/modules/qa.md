@@ -44,4 +44,5 @@ make self-scan
 - `clean-go` uses the repo's Go version in its `go` directive; osv-scanner checks that stdlib version, so a new stdlib advisory makes it fail — bump the directive.
 - The fix e2e checks "byte-for-byte unchanged" over every file outside `.git` (content + mode) and that no journal remains at `<user cache>/shipwise/fixproof/<first 8 bytes of sha256(real root)>.json`. It found #45: plain `go build ./...` writes the executable into the project root for a single main package; fixproof now builds with `-o os.DevNull` (qa fixed it under a grant, test `suites_build_test.go`). Never loosen this check to get green.
 - The fix e2e takes a few minutes (it runs real `go build/test`, scanners and npm), so it stays behind the `e2e` tag.
+- The root `.gitignore` ignores `.env.*`, so a fixture's `.env.local` is silently left out of a commit and only CI misses its findings (local e2e reads the file on disk). Add such files with `git add -f` and check `git ls-files <fixture>`.
 - The worktree guard misreads commands containing `gitleaks` or `osv-scanner scan source` (issue #4): rename scratch binaries or run them from a script file.
