@@ -35,6 +35,7 @@ make build
 | `shipwise review [--base HEAD] [path]` | Report scan findings on added or modified lines in tracked files, including staged and unstaged changes. Scanners use the project as context. |
 | `shipwise test [--format json] [--baseline] [path]` | Run existing Go, Node, Python and Rust test suites. With `--baseline`, when no tests exist, your coding agent writes smoke tests for discovered routes and pages, kept only if they run and pass. |
 | `shipwise explain <finding-id\|rule-id> [path]` | Look up the problem, risk and solution in a fresh scan. |
+| `shipwise health [--format json] [--timeout 5s] URL` | Check whether one local application health endpoint returns HTTP 2xx. |
 | `shipwise deploy [path]` | Run static readiness checks and report GO or NO-GO. |
 | `shipwise fix --patch change.diff [path]` | Show the findings and patch, request approval, and verify in a temporary copy before applying. |
 | `shipwise fix --finding ID [path]` | Propose and verify a supported npm dependency upgrade. |
@@ -79,6 +80,34 @@ Shipwise applies the generated tests and any required update to an existing `pac
 script only after every discovered suite passes and at least one passing test case is reported.
 If existing coverage is unknown because a runner is blocked, the report explains the blocker.
 The `shipwise-test` skill guides agents through this workflow.
+
+## Local API health check
+
+Run this against your already-running development service:
+
+```bash
+shipwise health --format json http://127.0.0.1:3000/health
+```
+
+Use a loopback IP and explicit port with `/health`, `/healthz`, `/ready`, `/readyz`, or
+`/api/health`. Shipwise makes one GET and records its HTTP status. The exit code is 0 for 2xx,
+1 for an unhealthy or unreachable endpoint, and 2 for invalid arguments. Redirects are treated
+as failures. Build and behavior coverage come from the project's test suite.
+
+## Claude Code marketplace
+
+With the Shipwise binary on your PATH, install the skills and MCP entry from a local checkout:
+
+```text
+/plugin marketplace add /path/to/shipwise
+/plugin install shipwise@shipwise-tools
+```
+
+The branch preview is available from `Ayesha-Ramzan/shipwise#agent/skillpack-scan-baseline`. Build
+Shipwise from the same checkout to use its latest CLI commands.
+The manifest uses the local Shipwise binary, and the existing release process distributes that
+binary separately. Public catalog submission depends on repository access, publisher enrollment
+and catalog review. [Claude Code marketplace documentation](https://code.claude.com/docs/en/plugins/create-marketplace)
 
 ## Guard
 

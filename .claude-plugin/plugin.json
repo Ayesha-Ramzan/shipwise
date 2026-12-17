@@ -1,0 +1,15 @@
+{
+  "name": "shipwise",
+  "version": "0.1.0",
+  "description": "Inspect project findings, review diffs and verify approved fixes with the Shipwise CLI.",
+  "author": { "name": "Ayesha Ramzan" },
+  "license": "MIT",
+  "repository": "https://github.com/Ayesha-Ramzan/shipwise",
+  "skills": "./skillpack/skills/",
+  "mcpServers": {
+    "shipwise": {
+      "command": "shipwise",
+      "args": ["mcp"]
+    }
+  }
+}

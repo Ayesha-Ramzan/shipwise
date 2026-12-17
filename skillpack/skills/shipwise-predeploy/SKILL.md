@@ -17,7 +17,8 @@ description: Pre-deploy checklist with Shipwise - scan, OWASP checklist, and the
    - every route that changes data requires authentication and checks authorization;
    - database migrations are reviewed and backups exist;
    - dependencies are locked (lockfile committed) and the build is reproducible.
-5. **Report:** blockers, then findings by severity, then not checked, then the manual list with the user's answers.
+5. If the user supplies the health URL of an already-running local service, run `shipwise health --format json <url>` and report the HTTP result.
+6. **Report:** blockers, then findings by severity, then not checked, then the manual list with the user's answers.
 
 ## Rules
 

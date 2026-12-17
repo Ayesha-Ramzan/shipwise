@@ -45,23 +45,26 @@ func (d *VulnDB) index(ecosystem string) (*vulnIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The index is usable in this scan even if the shared advisory cache is read-only.
+	d.cacheIndex(ecosystem, idx)
+	return idx, nil
+}
+
+func (d *VulnDB) cacheIndex(ecosystem string, idx *vulnIndex) {
 	b, err := json.Marshal(idx)
 	if err != nil {
-		return nil, err
+		return
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(zipPath), ".index-*")
+	dst := d.indexPath(ecosystem)
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".index-*")
 	if err != nil {
-		return nil, err
+		return
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(b)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
+	_, writeErr := tmp.Write(b)
+	if err := errors.Join(writeErr, tmp.Close()); err == nil {
+		_ = os.Rename(tmp.Name(), dst)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return idx, os.Rename(tmp.Name(), d.indexPath(ecosystem))
 }
 
 func buildIndex(zipPath string, crc uint32) (*vulnIndex, error) {
@@ -76,7 +79,7 @@ func buildIndex(zipPath string, crc uint32) (*vulnIndex, error) {
 	errs := make([]error, len(zr.File))
 	next := make(chan int)
 	var wg sync.WaitGroup
-	for w := 0; w < runtime.NumCPU(); w++ {
+	for w := 0; w < min(runtime.GOMAXPROCS(0), 8); w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -176,6 +179,7 @@ func (d *VulnDB) WriteFiltered(ecosystem string, names []string, dst string) err
 		if !want[f.Name] {
 			continue
 		}
+		delete(want, f.Name)
 		if err := zw.Copy(f); err != nil {
 			zw.Close()
 			out.Close()
@@ -185,6 +189,10 @@ func (d *VulnDB) WriteFiltered(ecosystem string, names []string, dst string) err
 	if err := zw.Close(); err != nil {
 		out.Close()
 		return err
+	}
+	if len(want) > 0 {
+		out.Close()
+		return fmt.Errorf("%w: index and database disagree", ErrNoIndex)
 	}
 	return out.Close()
 }

@@ -23,3 +23,16 @@ generate tests.
 - The planted regression cases in `testdata/fixtures/vibe-nextjs-supabase` and the baseline CLI tests
   provide known outcomes for verification. The field sample measures observed behaviour on
   additional source trees and cannot establish how many genuine issues went undetected.
+
+## Follow-up on the same snapshots
+
+| Sample | Elapsed before | Elapsed after | Dependency check | Tailwind at-rule diagnostics |
+|---|---:|---:|---|---:|
+| A | 32.7 s | 4.4 s | Completed with findings | 0 |
+| B | 35.0 s | 4.2 s | Completed with findings | 0 |
+| C | 35.1 s | 5.1 s | Completed with findings | 0 |
+
+The OSV fast path now reuses its filtered archive for upgrade lookup, retaining every advisory
+for each listed package. This removes repeated full npm advisory archive reads. The Biome wrapper
+suppresses the legacy Tailwind diagnostic for a recognized directive in a stylesheet within a
+project declaring Tailwind v3. Unrecognized directives still appear in the findings.

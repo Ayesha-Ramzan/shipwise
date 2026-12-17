@@ -3,6 +3,7 @@ package scanners
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -344,4 +345,30 @@ func keys(m map[string]engine.Finding) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestBiomeKeepsUnknownDirectivesOutsideTailwind3(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		want    int
+	}{
+		{"^3.4.17", 1},
+		{"^4.0.0", 2},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(fmt.Sprintf(`{"devDependencies":{"tailwindcss":%q}}`, tt.version)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "main.css"), []byte("@tailwind utilities;\n@tailwind wrong;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		data := []byte(`{"command":"lint","summary":{"unchanged":1},"diagnostics":[
+			{"category":"lint/suspicious/noUnknownAtRules","message":"Unexpected unknown at-rule: tailwind ","location":{"path":"main.css","start":{"line":1}}},
+			{"category":"lint/suspicious/noUnknownAtRules","message":"Unexpected unknown at-rule: tailwind ","location":{"path":"main.css","start":{"line":2}}}]}`)
+		run := &seqRun{results: []fakeRun{{stdout: data, code: 1}}}
+		result := (&Biome{ensure: okEnsure, run: run.run}).Scan(t.Context(), engine.Project{Root: dir})
+		if len(result.Findings) != tt.want || result.Findings[tt.want-1].Location.Line != 2 {
+			t.Fatalf("Tailwind %s: %+v", tt.version, result)
+		}
+	}
 }
