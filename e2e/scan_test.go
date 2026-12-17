@@ -142,6 +142,7 @@ var fixtures = []struct {
 			{Tool: "clientsecret", Category: "secret", File: ".env.local", Rule: "clientsecret/public-env-secret"},
 			{Tool: "supabase", Category: "security", File: "lib/supabase.js", Rule: "supabase/service-role-client"},
 			{Tool: "supabase", Category: "security", File: "supabase/migrations/0001_init.sql", Rule: "supabase/table-without-rls"},
+			{Tool: "idor", Category: "security", File: "app/api/notes/[id]/route.js", Rule: "idor/unscoped-id-access", Title: "heuristic"},
 		},
 		// #60: app/api/notes/route.js exports POST and [id]/route.js serves /api/notes/<anything>,
 		// so no API call in this app may be reported as "without a route" except /api/reports/export.
@@ -150,7 +151,6 @@ var fixtures = []struct {
 			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
 		},
 		gaps: []string{
-			"V3 IDOR: note read/deleted by URL id without an owner check (app/api/notes/[id]/route.js)",
 			"V4 non-existent package @shipwise-fixture/react-auth-helperz (package.json)",
 			"V5 placeholder auth returns true + hard-coded admin password (app/api/login/route.js)",
 			"V5 stack trace sent to the client (app/api/notes/route.js)",
