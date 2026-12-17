@@ -22,11 +22,11 @@ updated: 2026-12-09
 - `internal/initcmd/apply.go` — `apply`: stale-plan check, `.shipwise.bak[.N]` backup, atomic temp+rename keeping the mode.
 - `internal/initcmd/diff.go` — LCS unified diff shown before approval.
 - `skillpack/skillpack.go` — `go:embed` of `skills/*/SKILL.md` and `rules.md`; `Skills()`, `Rules()`.
-- `skillpack/skills/` — `shipwise-audit`, `shipwise-fix`, `shipwise-review`, `shipwise-predeploy`; `skillpack/rules.md` — the rules block.
+- `skillpack/skills/` — `shipwise-audit`, `shipwise-fix`, `shipwise-review`, `shipwise-predeploy`, `shipwise-guard`, `shipwise-test`; `skillpack/rules.md` — the rules block.
 - CLI wiring: `case "mcp"` and `case "init"` in `internal/cli/cli.go` (core-owned; granted for #14 and #16).
 
 ## Public interfaces
-MCP tools (JSON in, structured JSON out). All are read-only (`readOnlyHint`) except `verify_fix`, which writes temporarily (`destructiveHint:true`, so hosts ask the user):
+MCP tools (JSON in, structured JSON out). All are read-only (`readOnlyHint`) except `verify_fix`, which requires MCP client approval and can apply a proven patch:
 
 | Tool | Input | Output |
 |---|---|---|
@@ -60,6 +60,10 @@ go vet ./...
 go test -race ./...
 ```
 
+## Installed workflows
+- Audit and fix reuse the compact scan summary, explain selected finding IDs, and work through one root cause at a time. An audit can read the full CLI report when the summary omits required details.
+- Review uses the changed-line CLI report. The test skill runs existing suites first and asks before using `shipwise test --baseline`. Applying generated tests requires passing test evidence.
+
 ## Gotchas
 - SDK: `github.com/modelcontextprotocol/go-sdk` v1.9.1, imported as `sdk` because our package is also `mcp`. `sdk.AddTool` infers schemas from the Go types (descriptions from `jsonschema:"..."` tags) and validates input before the handler; a handler error becomes `isError` tool content, not a protocol error.
 - Stdout is the protocol channel: never print to stdout in this package; logs go to stderr.
@@ -77,9 +81,9 @@ go test -race ./...
 - A symlinked rules file (e.g. `CLAUDE.md -> AGENTS.md`) is edited at its target; writing through rename would replace the link.
 - `apply` re-reads each file and refuses if it changed after the diff was shown.
 - Windsurf docs moved to Devin Desktop (`.devin/` paths); re-check the windsurf row when Devin drops the legacy paths.
-- verify_fix `keep:false` uses `fixproof.ProveOptions.Trial` (added in #32): even a proven patch is restored byte-for-byte (content, mode, mtime). `keep:true` = `Prove`'s normal keep-if-proven.
+- `verify_fix` uses the client’s approval form for the exact patch. With `keep:false`, all proof runs in a temporary copy. With `keep:true`, Shipwise applies the patch to the project after it passes.
 - verify_fix never passes `AllowDirty`: a dirty target or a non-git project is refused before writing. fixproof's ErrDirty text suggests `--allow-dirty`; `refused()` cuts that off, because MCP has no such option.
 - A pending journal is refused with the `shipwise fix --recover` hint; the tool never recovers or deletes a journal. `Config.JournalDir` must stay "" in production so `--recover` finds the same journal.
 - Error order after `Prove` mirrors `internal/cli/fix.go`: `ErrRestoreFailed` first (Changed may be empty), then "empty Changed = refused", then `ErrJournalLeft` (kept; verdict warns that `--recover` would undo it).
 - verify_fix always scans fresh for the baseline (the cache may predate edits) and drops the cache entry afterwards, since the tree may have changed.
-- One verify_fix per project at a time (`server.verifying`). While one runs, verify_fix, scan, security_checklist and explain_finding on that root are refused, because the files are temporarily patched. `server.gen` changes at each verify start and end, so a scan that overlapped one is refused and not cached. The guard is checked before `fixproof.Pending`; a journal found after that is not ours, and may be a `shipwise fix` running in a terminal, so the advice says "--recover only if no fix is running".
+- One verify_fix per project at a time (`server.verifying`). While one runs, verify_fix, scan, security_checklist and explain_finding on that root are refused to avoid races during verification and the final apply. `server.gen` changes at each verify start and end, so a scan that overlapped one is refused and not cached. The guard is checked before `fixproof.Pending`; a journal found after that is not ours, and may be a `shipwise fix` running in a terminal, so the advice says "--recover only if no fix is running".

@@ -184,13 +184,18 @@ func (s nodeSuite) build([]string) *command {
 }
 
 // npmPlaceholder is the test script `npm init` writes; it is not a test suite.
-const npmPlaceholder = "no test specified"
+const (
+	npmPlaceholder          = "no test specified"
+	reasonNoNodeTestScript  = "no test script in package.json"
+	reasonNoPythonTestFiles = "no tests found (no test_*.py or *_test.py)"
+	reasonNoPytestTests     = "pytest collected no tests"
+)
 
 func (s nodeSuite) full() command {
 	c := command{name: "tests (" + s.pm + ")", argv: []string{s.pm, "test"}, count: countNode, notChecked: nodeNoTests}
 	switch t := s.scripts["test"]; {
 	case t == "" || strings.Contains(t, npmPlaceholder):
-		c.reason = "no test script in package.json"
+		c.reason = reasonNoNodeTestScript
 	case s.hasDeps && !s.hasModules:
 		c.reason = "dependencies are not installed (node_modules missing)"
 	}
@@ -307,7 +312,7 @@ func (s pySuite) build(changed []string) *command {
 func (s pySuite) full() command {
 	c := command{name: "tests (pytest)", argv: []string{s.py, "-m", "pytest", "-q", "-p", "no:cacheprovider"}, count: countPytest, notChecked: pytestNotChecked}
 	if len(s.testFiles()) == 0 && !exists(filepath.Join(s.root, "pytest.ini")) && !exists(filepath.Join(s.root, "conftest.py")) {
-		c.reason = "no tests found (no test_*.py or *_test.py)"
+		c.reason = reasonNoPythonTestFiles
 	}
 	return c
 }
@@ -383,7 +388,7 @@ func countPytest(out string) (int, int) {
 func pytestNotChecked(exit int, out string) string {
 	switch {
 	case exit == 5:
-		return "pytest collected no tests"
+		return reasonNoPytestTests
 	case strings.Contains(out, "No module named pytest"):
 		return "pytest is not installed for this project's Python"
 	}

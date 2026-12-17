@@ -48,6 +48,7 @@ func Test(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		return ExitUsage
 	}
 	steps := fixproof.RunTestSuites(ctx, p.Root, *timeout)
+	eligible := fixproof.BaselineEligible(steps)
 	if len(steps) == 0 {
 		steps = []fixproof.Step{{Name: "tests", Status: engine.StatusNotChecked, Reason: "no supported suite detected", Passed: -1, Failed: -1}}
 	}
@@ -61,13 +62,16 @@ func Test(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 
 	var rep *baselineReport
 	explicitExit := -1
-	if *baselineFlag && !hasTests && ctx.Err() == nil {
+	if *baselineFlag && !hasTests && !eligible {
+		rep = &baselineReport{Status: engine.StatusNotChecked, Reason: "existing test coverage could not be determined; see test results"}
+	}
+	if *baselineFlag && eligible && ctx.Err() == nil {
 		promptOut := stdout
 		if *format == "json" {
 			promptOut = stderr
 		}
 		out := runBaseline(ctx, baselineOptions{
-			root: p.Root, agent: *agentName, format: *format, yes: *yes,
+			root: p.Root, agent: *agentName, yes: *yes,
 			timeout: *timeout, agentTimeout: *agentTimeout, stdin: stdin, promptOut: promptOut,
 		})
 		if out.usageErr != "" {

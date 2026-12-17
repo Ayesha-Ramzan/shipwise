@@ -85,7 +85,7 @@ func TestParseRuffEdgeCases(t *testing.T) {
 }
 
 func TestParseBiome(t *testing.T) {
-	rep, err := parseBiome(readFixture(t, "biome.json"))
+	rep, err := parseBiome(readFixture(t, "biome-report.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestLintScanStatuses(t *testing.T) {
 		wantN      int
 	}
 	ruffOut := readFixture(t, "ruff.json")
-	biomeOut := readFixture(t, "biome.json")
+	biomeOut := readFixture(t, "biome-report.json")
 	semgrepOut := readFixture(t, "semgrep.json")
 	suites := []struct {
 		tool  string

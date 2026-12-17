@@ -15,7 +15,7 @@ var knownTools = []string{"detect_stack", "scan", "security_checklist", "explain
 var knownArgs = []string{"finding_id", "finding_ids"}
 
 func TestSkills(t *testing.T) {
-	want := []string{"shipwise-audit", "shipwise-fix", "shipwise-guard", "shipwise-predeploy", "shipwise-review"}
+	want := []string{"shipwise-audit", "shipwise-fix", "shipwise-guard", "shipwise-predeploy", "shipwise-review", "shipwise-test"}
 	skills := Skills()
 	if len(skills) != len(want) {
 		t.Fatalf("skills = %d, want %d", len(skills), len(want))

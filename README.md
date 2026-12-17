@@ -60,6 +60,9 @@ scanner downloads, advisory refreshes and Semgrep's registry rules. Use `--jobs 
 one tool at a time. Add `--history` to `scan` or `mcp` to check secrets in local Git history.
 The report lists skipped checks and why they were skipped.
 
+MCP `scan` returns a compact summary with counts, score and the top five root causes.
+Use `explain_finding` for individual details and the CLI JSON or Markdown report for complete coverage.
+
 A patch fix runs the project's build, tests and re-scan in a temporary copy. Shipwise writes the
 approved patch to the original project only when verification passes and the target files match
 the verified inputs. Use the interactive CLI when your MCP client lacks approval forms.
@@ -68,13 +71,14 @@ you trust. An explicitly supplied CLI `--yes` authorizes unattended verification
 Supported npm upgrades request separate consent for package downloads and for writing
 the verified manifest and lockfile.
 
-When a project has no tests at all, `shipwise test --baseline` can have your own coding agent write a
-baseline: smoke tests for each statically discovered backend route and frontend page. Shipwise asks
+When Shipwise finds no tests, `shipwise test --baseline` can have your coding agent write smoke
+tests for statically discovered backend routes and frontend pages. Shipwise asks
 before running the agent (`--yes` approves unattended use) and accepts `--agent claude|codex|cursor|gemini`
-(default: the first agent CLI found on PATH). The agent works in a temporary copy, not your project.
-Only test files are accepted (plus `package.json` `scripts.test` if a test script is needed), and the
-copy's test suite must run and pass before Shipwise applies those files to your project; a failed or
-`not_checked` run writes nothing, and the whole baseline is rejected if the agent touched other files.
+(default: the first agent CLI found on PATH). The agent works in a temporary copy and may use its configured model provider.
+Shipwise applies the generated tests and any required update to an existing `package.json` test
+script only after every discovered suite passes and at least one passing test case is reported.
+If existing coverage is unknown because a runner is blocked, the report explains the blocker.
+The `shipwise-test` skill guides agents through this workflow.
 
 ## Guard
 

@@ -10,10 +10,10 @@ Shipwise runs offline through its MCP server (`shipwise mcp`). Every check resul
 ## Steps
 
 1. **Detect.** Call `detect_stack` with the project path. Tell the user the languages and frameworks found.
-2. **Baseline.** Call `scan`. Keep the whole result: it is the "before" of the report (score per area, findings, `not_checked`).
+2. **Before.** Call `scan` once. Keep the score, counts and top root causes. Use each representative finding ID with `explain_finding` when you need its location, risk and suggested fix. If the user asks for every finding or skipped check and the summary reports omissions, use `shipwise scan --format json --output <report> <project>` and read the required entries.
 3. **OWASP view.** Call `security_checklist`. Note which items fail, pass and are `not_checked`.
 4. **Choose what to fix.** Start with critical and high findings. Ask the user before you change anything; list what you plan to fix.
-5. **Fix one finding at a time** with the `shipwise-fix` skill: prove the patch with `verify_fix`, and apply it only when it is proven and the user agrees; otherwise mark it `not fixed`.
+5. **Fix one root cause at a time** with `shipwise-fix`. Pass the finding IDs addressed by a single patch to `verify_fix`. If missing tests block proof, use `shipwise-test` after discussing test generation with the user.
 6. **Re-scan.** Call `scan` again: this is the "after".
 7. **Report** in exactly this shape:
 
@@ -23,7 +23,7 @@ Shipwise runs offline through its MCP server (`shipwise mcp`). Every check resul
    <area>                         N/100 → N/100   (one line per area)
 
    ### Findings
-   For each finding:
+   For each finding reported in detail:
    - Problem: <title> (<severity>, <file:line>)
    - Risk: <risk>
    - Solution: <solution>
