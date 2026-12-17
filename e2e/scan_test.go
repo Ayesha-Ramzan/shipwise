@@ -148,6 +148,9 @@ var fixtures = []struct {
 			{Tool: "placeholder", Category: "secret", File: "app/api/login/route.js", Rule: "placeholder/hardcoded-credential", Title: "ADMIN_PASSWORD"},
 			{Tool: "placeholder", Category: "bug", File: "app/api/login/route.js", Rule: "placeholder/todo-in-production"},
 			{Tool: "placeholder", Category: "security", File: "app/api/notes/route.js", Rule: "placeholder/stack-trace-to-client"},
+			{Tool: "abuse", Category: "security", File: "app/api/stripe/webhook/route.js", Rule: "abuse/unsigned-webhook", Title: "signature"},
+			{Tool: "abuse", Category: "security", File: "app/api/login/route.js", Rule: "abuse/missing-rate-limit", Title: "Login"},
+			{Tool: "abuse", Category: "security", File: "app/api/chat/route.js", Rule: "abuse/missing-rate-limit", Title: "AI"},
 		},
 		// #60: app/api/notes/route.js exports POST and [id]/route.js serves /api/notes/<anything>,
 		// so no API call in this app may be reported as "without a route" except /api/reports/export.
@@ -156,8 +159,6 @@ var fixtures = []struct {
 			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
 		},
 		gaps: []string{
-			"V6 Stripe webhook without signature check (app/api/stripe/webhook/route.js)",
-			"V6 no rate limit on login and AI endpoints (app/api/login, app/api/chat)",
 			"V7 validation only in the browser; API inserts the raw body (app/api/notes/route.js)",
 		},
 	},
