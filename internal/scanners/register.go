@@ -1,6 +1,7 @@
 package scanners
 
 import (
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/abuse"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/clientsecret"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/crosslayer"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/deploy"
@@ -38,5 +39,6 @@ func All() []engine.Scanner {
 		idor.New(),
 		registry.New(),
 		placeholder.New(),
+		abuse.New(),
 	}
 }

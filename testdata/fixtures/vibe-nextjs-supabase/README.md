@@ -22,6 +22,9 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | placeholder | `app/api/login/route.js` | rule `placeholder/hardcoded-credential`, title contains `ADMIN_PASSWORD` (V5: hard-coded admin password) |
 | placeholder | `app/api/login/route.js` | rule `placeholder/todo-in-production` (V5: TODO left in the auth function) |
 | placeholder | `app/api/notes/route.js` | rule `placeholder/stack-trace-to-client` (V5: error stack trace returned to the client) |
+| abuse | `app/api/stripe/webhook/route.js` | rule `abuse/unsigned-webhook`, title contains `signature` (V6: Stripe event handled without `constructEvent`) |
+| abuse | `app/api/login/route.js` | rule `abuse/missing-rate-limit`, title contains `Login` (V6: no rate limit on login) |
+| abuse | `app/api/chat/route.js` | rule `abuse/missing-rate-limit`, title contains `AI` (V6: no rate limit on the AI endpoint) |
 
 Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route` for
 `POST /api/notes` (`app/api/notes/route.js` exports `POST`) or for `/api/notes/export`
@@ -33,8 +36,6 @@ Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route`
 
 | ID | Flaw | Where |
 |---|---|---|
-| V6 | Stripe webhook without `constructEvent` signature check | `app/api/stripe/webhook/route.js` |
-| V6 | No rate limit on login and on the AI endpoint (no auth either) | `app/api/login/route.js`, `app/api/chat/route.js` |
 | V7 | Validation only in the browser (zod); the API inserts the raw body | `app/notes/page.jsx`, `app/api/notes/route.js` |
 
 When a check for one of these lands, move its line from `gaps` to `want` in
