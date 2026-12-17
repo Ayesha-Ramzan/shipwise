@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# Release build for Shipwise. Run by .github/workflows/release.yml on a v* tag; CI runs
+# `goreleaser check` and a snapshot build (nothing published) so a broken config shows up early.
+version: 2
+
+project_name: shipwise
+
+builds:
+  - id: shipwise
+    main: ./cmd/shipwise
+    binary: shipwise
+    # Static binary: no libc to match on the user's machine, and a reproducible build.
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    # `shipwise version` prints main.version (cmd/shipwise/main.go).
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: shipwise
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # No version in the name: install.sh downloads releases/latest/download/<name> without having
+    # to look up the newest tag first. The release tag already carries the version.
+    name_template: "shipwise_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  # install.sh is listed (and so signed) with the archives, so it can be checked before it is run.
+  extra_files:
+    - glob: ./install.sh
+
+# Keyless signing of checksums.txt with the workflow's GitHub OIDC identity; the archives are
+# covered through the checksums. Skipped in snapshot builds (`--skip=sign`): no OIDC token there.
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+
+release:
+  # A tag is a release candidate until a human has looked at it.
+  draft: true
+  prerelease: auto
+  extra_files:
+    - glob: ./install.sh
+
+changelog:
+  disable: true

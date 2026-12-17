@@ -2,7 +2,7 @@
 GO ?= go
 BIN := bin/shipwise
 
-.PHONY: build test e2e lint self-scan clean
+.PHONY: build test e2e lint self-scan install-test release-snapshot clean
 
 build:
 	$(GO) build -o $(BIN) ./cmd/shipwise
@@ -25,5 +25,13 @@ lint:
 self-scan:
 	bash scripts/self-scan.sh
 
+# install.sh against a fake local release: verified install and every refusal (no network).
+install-test:
+	sh scripts/test-install.sh
+
+# Builds every release archive into dist/ without signing or publishing (needs goreleaser on PATH).
+release-snapshot:
+	goreleaser release --snapshot --clean --skip=sign,publish
+
 clean:
-	rm -rf bin
+	rm -rf bin dist

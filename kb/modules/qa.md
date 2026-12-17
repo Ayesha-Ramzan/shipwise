@@ -16,8 +16,12 @@ updated: 2026-12-09
 - `e2e/scan_test.go` — build tag `e2e`: builds the binary, scans a temp copy of each fixture with `--format json`, checks report invariants and the `fixtures` expectation table.
 - `e2e/fix_test.go` — build tag `e2e`: `shipwise fix` on git copies of the fixtures. `TestFixPatch` (clean-go): good patch kept (only `main.go` changes), test-breaking patch restored byte-for-byte, dirty target refused (exit 2); none may leave a journal. `TestFixUpgradeLodash` (node-express, needs npm + network): kept ⇒ only `package.json`/`package-lock.json` change, no `node_modules`; not proven ⇒ tree identical. Patches in `e2e/testdata/*.diff` (made with `diff -u`).
 - `scripts/self-scan.sh` — scans the tracked repo files minus `testdata/fixtures/` and `testdata/guard/` with the built binary.
-- `Makefile` — `build`, `test`, `e2e`, `lint`, `self-scan`, `clean`.
-- `.github/workflows/ci.yml` — job `test` (lint, unit tests, build) and job `e2e` (e2e + self-scan, cache of `~/.cache/shipwise/{tools,osv-db}`).
+- `Makefile` — `build`, `test`, `e2e`, `lint`, `self-scan`, `install-test`, `release-snapshot`, `clean`.
+- `.github/workflows/ci.yml` — job `test` (lint, unit tests, build, shellcheck + `make install-test`), job `release-dry-run` (`goreleaser check` + snapshot build, no signing or publishing) and job `e2e` (e2e + self-scan, cache of `~/.cache/shipwise/{tools,osv-db}`).
+- `.goreleaser.yaml` — linux/darwin/windows × amd64/arm64, CGO off, `-trimpath`, `-X main.version`, archives `shipwise_<os>_<arch>` (no version in the name, so `releases/latest/download` works), `checksums.txt` (sha256, includes `install.sh`), keyless cosign bundle `checksums.txt.sigstore.json`, draft release.
+- `.github/workflows/release.yml` — on tag `v*`: tests, then goreleaser with cosign; only this job gets `contents: write` + `id-token: write`.
+- `install.sh` — POSIX sh: OS/arch detection, https or local dir only, sha256 must match `checksums.txt` (else refuses, existing binary untouched), cosign signature verified when cosign is installed (else says "not checked"), installs to `~/.local/bin` via rename, never sudo.
+- `scripts/test-install.sh` — 26 cases against a fake release (stubbed `uname`/`cosign`); `INSTALL_SH=<copy>` tests a mutated script.
 
 ## Public interfaces
 - `SHIPWISE_E2E_REQUIRE_TOOLS=<tool,tool|all>` — e2e fails when a listed tool is unregistered or `not_checked` (otherwise logged as `GATED`). CI requires `gitleaks,osv-scanner,ruff,lodash-upgrade`; semgrep is PATH opt-in only, so it gates in CI.
@@ -30,6 +34,8 @@ make lint      # gofmt, go vet (incl. -tags e2e), unicode-hidden fixture up to d
 make test      # go test ./...
 make e2e       # needs network on first run (tool + OSV DB download, ~6 min cold, ~1 min warm)
 make self-scan
+make install-test     # + shellcheck -s sh install.sh scripts/test-install.sh
+goreleaser check && make release-snapshot   # ~7 min locally with --parallelism 1; delete dist/ after
 ```
 
 ## Gotchas
@@ -42,4 +48,7 @@ make self-scan
 - `clean-go` uses the repo's Go version in its `go` directive; osv-scanner checks that stdlib version, so a new stdlib advisory makes it fail — bump the directive.
 - The fix e2e checks "byte-for-byte unchanged" over every file outside `.git` (content + mode) and that no journal remains at `<user cache>/shipwise/fixproof/<first 8 bytes of sha256(real root)>.json`. It found #45: plain `go build ./...` writes the executable into the project root for a single main package; fixproof now builds with `-o os.DevNull` (qa fixed it under a grant, test `suites_build_test.go`). Never loosen this check to get green.
 - The fix e2e takes a few minutes (it runs real `go build/test`, scanners and npm), so it stays behind the `e2e` tag.
+- Release signing (keyless cosign) needs the tag workflow's GitHub OIDC token, so it is only proven on the first real `v*` tag; CI skips it. While the repo is private, `install.sh` cannot download from GitHub: use `SHIPWISE_BASE_URL=<dir>`.
+- `goreleaser release --snapshot` with default parallelism was OOM-killed (exit 137) next to four agents; `--parallelism 1` takes ~7 min. `goreleaser release` has no `--output` flag: it always writes `dist/` (gitignored), delete it after.
+- `install.sh` is tested with stubbed `uname`; test helpers set globals instead of printing, because `$(...)` runs in a subshell and a counter there never advances (cases shared directories before this was fixed).
 - The worktree guard misreads commands containing `gitleaks` or `osv-scanner scan source` (issue #4): rename scratch binaries or run them from a script file.
