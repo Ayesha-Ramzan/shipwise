@@ -5,6 +5,7 @@ import (
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/crosslayer"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/deploy"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/idor"
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/registry"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/supabase"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/web"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
@@ -34,5 +35,6 @@ func All() []engine.Scanner {
 		clientsecret.New(),
 		supabase.New(),
 		idor.New(),
+		registry.New(),
 	}
 }
