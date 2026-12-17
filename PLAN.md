@@ -43,8 +43,8 @@ Ideas we take (reimplemented, not copied): false-positive filtering (VulnSink), 
 | Secrets | Gitleaks (tree + history) |
 | Dependencies | OSV-Scanner |
 | Config / containers | Trivy, Hadolint |
-| Project tests | run existing jest / vitest / pytest / go test |
-| API | routes discovered → bad input, no auth, empty payloads |
+| Project tests | run existing suites and offer approved smoke-test generation for projects with no tests |
+| API | explicit local health endpoint check and project-owned route smoke tests |
 | Frontend | Playwright smoke: pages load, console errors, broken links |
 | Cross-layer | built-in (tree-sitter) |
 | Deploy | build, env vars, Dockerfile, health check, security headers |
@@ -58,9 +58,9 @@ Ideas we take (reimplemented, not copied): false-positive filtering (VulnSink), 
 | 2 ✅ | `shipwise mcp` + `shipwise init` + skills pack | agent |
 | 3 ✅ | `shipwise fix` with fix proof; smart test selection | core |
 | 4 ✅ | **Shipwise Guard** (`shipwise guard`): scan MCP servers, skills and agent configs before trusting them (`--live` sandbox, tool shadowing, lock) | all |
-| 5 ◐ | cross-layer analysis ✅, deploy checks ✅, browser smoke ✅ (Playwright), before/after HTML report ✅; live API probing (bad input, auth, empty payloads against a running server) not built | scanners, report |
-| 6 ◐ | release ✅ (v0.1.0 published, goreleaser, signing, install script); marketplace listings need the owner's accounts | qa |
-| 7 ◐ | local Guard registry ✅ (`shipwise registry build`, 30-day hold, disclosure policy); no hosting by the owner's decision | qa, report |
+| 5 ✅ | cross-layer analysis ✅, deploy checks ✅, browser smoke ✅ (Playwright), approval-gated baseline test generation ✅, before/after HTML report ✅, local read-only health checks ✅; project-owned in-process validation smoke cases ✅ | scanners, report |
+| 6 ◐ | release ✅ (v0.1.0 published, goreleaser, signing, install script); Claude Code marketplace manifests ✅; public catalog listing needs publisher access and review | qa |
+| 7 ✅ | local Guard registry ✅ (`shipwise registry build`, 30-day hold, disclosure policy); no hosting by the owner's decision | qa, report |
 
 ✅ done · ◐ partly done (the rest is listed in the row)
 

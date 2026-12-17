@@ -2,13 +2,13 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,7 +58,6 @@ func baselineRunAgent(ctx context.Context, dir string, argv []string, timeout ti
 type baselineOptions struct {
 	root         string
 	agent        string
-	format       string
 	yes          bool
 	timeout      time.Duration
 	agentTimeout time.Duration
@@ -82,6 +81,11 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 		out.exit = ExitFindings
 		return out
 	}
+	root, err := filepath.EvalSymlinks(o.root)
+	if err != nil {
+		return fail(fmt.Sprintf("resolving the project: %v", err))
+	}
+	o.root = root
 	if fixproof.Pending(o.root, journalDir) {
 		out.usageErr = "a previous fix was interrupted before it finished; run `shipwise fix --recover` first"
 		return out
@@ -127,7 +131,7 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 			"Agent: %s\n"+
 			"Shipwise will copy the project to a temporary directory, ask the agent to write tests there, run the test suite in the copy, "+
 			"and write only test files (and package.json scripts.test if needed) to this project if every test runs and passes. "+
-			"Nothing in your project is changed unless they pass.\n"+
+			"The agent can read the copied project and may use its configured model provider.\n"+
 			"Run the baseline agent? [y/N] ", len(d.Routes), len(d.Pages), agent.Name)
 		if !baselineConfirm(o.stdin, o.promptOut, msg) {
 			out.report.Status = engine.StatusNotChecked
@@ -149,6 +153,10 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 	if err := fixproof.CopyTree(ctx, o.root, tmp); err != nil {
 		return fail(fmt.Sprintf("copying the project: %v", err))
 	}
+	copiedFP, err := fingerprintTree(ctx, tmp)
+	if err != nil {
+		return fail(fmt.Sprintf("reading the temporary copy: %v", err))
+	}
 
 	prompt := baseline.Prompt(d)
 	res := baselineRunAgent(ctx, tmp, agent.Argv(prompt), o.agentTimeout)
@@ -163,7 +171,7 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 	if err != nil {
 		return fail(fmt.Sprintf("reading the generated files: %v", err))
 	}
-	changes, err := diffTrees(o.root, tmp, origFP, copyFP)
+	changes, err := diffTrees(o.root, tmp, origFP, copiedFP, copyFP)
 	if err != nil {
 		return fail(fmt.Sprintf("comparing the generated files: %v", err))
 	}
@@ -198,8 +206,10 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 		return fail("cancelled")
 	}
 	gateReason := ""
+	testsPassed := 0
 	for _, s := range steps {
 		if s.Status == engine.StatusPass {
+			testsPassed += max(0, s.Passed)
 			continue
 		}
 		gateReason = fmt.Sprintf("%s %s", s.Name, s.Status)
@@ -208,40 +218,21 @@ func runBaseline(ctx context.Context, o baselineOptions) baselineOutcome {
 		}
 		break
 	}
+	if gateReason == "" && testsPassed == 0 {
+		gateReason = "no passing test cases were reported"
+	}
 	if gateReason != "" {
 		out.steps = steps
 		return fail("baseline tests did not run and pass: " + gateReason)
 	}
 
-	// Tests must not have rewritten the generated files, and the original tree must still hold
-	// the exact files the diff was computed from.
-	for _, ch := range allowed {
-		cur, err := os.ReadFile(filepath.Join(tmp, filepath.FromSlash(ch.Path)))
-		if err != nil || !bytes.Equal(cur, ch.New) {
-			out.steps = steps
-			return fail(fmt.Sprintf("the test run changed %s; nothing was written", ch.Path))
-		}
+	// The proof must describe the source and test files that will exist after applying the diff.
+	out.steps = steps
+	if after, err := fingerprintTree(ctx, tmp); err != nil || !maps.Equal(copyFP, after) {
+		return fail("the test run changed the verification inputs; nothing was written")
 	}
-	for _, ch := range allowed {
-		p := filepath.Join(o.root, filepath.FromSlash(ch.Path))
-		if ch.Existed {
-			info, err := os.Lstat(p)
-			if err != nil || !info.Mode().IsRegular() {
-				out.steps = steps
-				return fail(fmt.Sprintf("%s changed while baseline tests were being generated; nothing was written", ch.Path))
-			}
-			cur, err := os.ReadFile(p)
-			if err != nil || !bytes.Equal(cur, ch.Old) {
-				out.steps = steps
-				return fail(fmt.Sprintf("%s changed while baseline tests were being generated; nothing was written", ch.Path))
-			}
-		} else if _, err := os.Lstat(p); err == nil {
-			out.steps = steps
-			return fail(fmt.Sprintf("%s appeared while baseline tests were being generated; nothing was written", ch.Path))
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			out.steps = steps
-			return fail(fmt.Sprintf("cannot check %s: %v", ch.Path, err))
-		}
+	if after, err := fingerprintTree(ctx, o.root); err != nil || !maps.Equal(origFP, after) {
+		return fail("the project changed during verification; nothing was written")
 	}
 
 	undo, err := fixproof.Apply(ctx, o.root, patch, fixproof.ApplyOptions{AllowDirty: true, JournalDir: journalDir})
@@ -321,6 +312,7 @@ func clipString(s string, max int) string {
 type treeEntry struct {
 	kind   string // file, symlink, other
 	size   int64
+	mode   fs.FileMode
 	sum    [sha256.Size]byte
 	target string
 }
@@ -381,7 +373,7 @@ func fingerprintTree(ctx context.Context, root string) (map[string]treeEntry, er
 			}
 			var sum [sha256.Size]byte
 			copy(sum[:], h.Sum(nil))
-			out[rel] = treeEntry{kind: "file", size: info.Size(), sum: sum}
+			out[rel] = treeEntry{kind: "file", size: info.Size(), mode: info.Mode().Perm(), sum: sum}
 		default:
 			out[rel] = treeEntry{kind: "other"}
 		}
@@ -405,7 +397,7 @@ type validatedChange struct {
 	New     []byte
 }
 
-func diffTrees(origRoot, copyRoot string, orig, cp map[string]treeEntry) ([]baselineChange, error) {
+func diffTrees(origRoot, copyRoot string, orig, copied, cp map[string]treeEntry) ([]baselineChange, error) {
 	keys := make([]string, 0, len(orig)+len(cp))
 	seen := map[string]bool{}
 	for k := range orig {
@@ -424,9 +416,13 @@ func diffTrees(origRoot, copyRoot string, orig, cp map[string]treeEntry) ([]base
 		ce, cok := cp[rel]
 		switch {
 		case !cok:
-			if !ook || oe.kind != "file" {
-				// Existing symlinks and special files are not copied verbatim (links are rewritten
-				// to stay inside the copy); they are not part of the generated tests.
+			if !ook {
+				continue
+			}
+			if oe.kind != "file" {
+				if _, wasCopied := copied[rel]; wasCopied {
+					out = append(out, baselineChange{Path: rel, Existed: true, NonRegular: true})
+				}
 				continue
 			}
 			oldData, err := os.ReadFile(filepath.Join(origRoot, filepath.FromSlash(rel)))
@@ -445,6 +441,10 @@ func diffTrees(origRoot, copyRoot string, orig, cp map[string]treeEntry) ([]base
 			}
 			out = append(out, baselineChange{Path: rel, New: newData})
 		case oe.kind == "file" && ce.kind == "file":
+			if oe.mode != ce.mode {
+				out = append(out, baselineChange{Path: rel, Existed: true, NonRegular: true})
+				continue
+			}
 			if oe.size == ce.size && oe.sum == ce.sum {
 				continue
 			}
@@ -458,7 +458,10 @@ func diffTrees(origRoot, copyRoot string, orig, cp map[string]treeEntry) ([]base
 			}
 			out = append(out, baselineChange{Path: rel, Existed: true, Old: oldData, New: newData})
 		case oe.kind == "symlink" && ce.kind == "symlink":
-			// Existing links may point differently inside the copy; ignore them.
+			// The copy normalizes links before the agent runs. Compare against that version.
+			if ce != copied[rel] {
+				out = append(out, baselineChange{Path: rel, Existed: true, NonRegular: true})
+			}
 		default:
 			out = append(out, baselineChange{Path: rel, Existed: ook, NonRegular: true})
 		}

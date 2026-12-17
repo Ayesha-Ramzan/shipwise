@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Scan the Shipwise repository with its own binary.
 #
-# Two folders are left out, and only these: testdata/fixtures/ (deliberately vulnerable apps with
-# fake secrets the e2e tests require the scanners to find) and testdata/guard/ (deliberately
-# malicious-looking MCP servers, skills and configs for Shipwise Guard). Shipwise has no exclude
-# flag, so the tracked files (working-tree content) minus those folders are copied to a temp dir and
-# that copy is scanned. Exit code is shipwise's: 1 when a high or critical finding is present.
+# Deliberately unsafe fixture sources and fake credentials are covered by their own tests.
+# Scan the current tracked and unignored new files in a temporary copy. A high or critical
+# finding makes Shipwise exit 1.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -14,7 +12,14 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/src"
 
 # NUL-separated file list survives any file name; tar works the same with GNU tar and bsdtar.
-git -C "$root" ls-files -z -- . ':(exclude)testdata/fixtures' ':(exclude)testdata/guard' |
+git -C "$root" ls-files --cached --others --exclude-standard --deduplicate -z -- . \
+	':(exclude)testdata/fixtures' ':(exclude)testdata/guard' \
+	':(exclude)internal/checks/guard/testdata/rules' |
+	while IFS= read -r -d '' file; do
+		if [[ -e "$root/$file" || -L "$root/$file" ]]; then
+			printf '%s\0' "$file"
+		fi
+	done |
 	tar -C "$root" --null -T - -cf - |
 	tar -C "$tmp/src" -xf -
 

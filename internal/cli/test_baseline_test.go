@@ -20,9 +20,14 @@ const validGoBaselineTest = "package p\n\nimport \"testing\"\n\nfunc TestAdd(t *
 func withBaselineHooks(t *testing.T, lookPath func(string) (string, error), runAgent func(context.Context, string, []string, time.Duration) fixproof.RunResult) {
 	t.Helper()
 	old := baselineHooks
+	oldJournalDir := journalDir
+	journalDir = t.TempDir()
 	baselineHooks.lookPath = lookPath
 	baselineHooks.runAgent = runAgent
-	t.Cleanup(func() { baselineHooks = old })
+	t.Cleanup(func() {
+		baselineHooks = old
+		journalDir = oldJournalDir
+	})
 }
 
 func allowAgents(names ...string) func(string) (string, error) {
@@ -279,6 +284,67 @@ func TestBaselineExistingTestsSkipAgent(t *testing.T) {
 	}
 	if len(got.Tests) == 0 || got.Tests[0].Status != "pass" {
 		t.Fatalf("tests = %+v", got.Tests)
+	}
+}
+
+func TestBaselineSkipsBlockedSuite(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "package.json"), `{"scripts":{"test":"node --test"},"dependencies":{"example":"1.0.0"}}`)
+	write(t, filepath.Join(root, "app.js"), "app.get('/health', handler);")
+	withBaselineHooks(t, allowAgents("claude"),
+		func(context.Context, string, []string, time.Duration) fixproof.RunResult {
+			t.Fatal("baseline must not run while an existing suite is blocked")
+			return fixproof.RunResult{}
+		})
+	var out, errs bytes.Buffer
+	code := Main("dev", []string{"test", "--baseline", "--yes", "--format", "json", root}, &out, &errs)
+	if code != ExitOK || !strings.Contains(out.String(), "node_modules missing") ||
+		!strings.Contains(out.String(), "existing test coverage could not be determined") {
+		t.Fatalf("exit %d, stdout %s, stderr %s", code, out.String(), errs.String())
+	}
+}
+
+func TestBaselineRequiresEvidenceOfPassingTests(t *testing.T) {
+	for _, bin := range []string{"npm", "node"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is unavailable", bin)
+		}
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "package.json"), `{"name":"baseline-smoke"}`)
+	write(t, filepath.Join(root, "app.js"), "const app = express();\napp.get('/health', handler);")
+	withBaselineHooks(t, allowAgents("claude"),
+		func(_ context.Context, dir string, _ []string, _ time.Duration) fixproof.RunResult {
+			write(t, filepath.Join(dir, "app.test.js"), "require('node:test')('example', () => {});\n")
+			write(t, filepath.Join(dir, "package.json"), `{"name":"baseline-smoke","scripts":{"test":"node -e 'process.exit(0)'"}}`)
+			return fixproof.RunResult{}
+		})
+	var out, errs bytes.Buffer
+	code := Main("dev", []string{"test", "--baseline", "--yes", root}, &out, &errs)
+	if code != ExitFindings || !strings.Contains(out.String(), "no passing test cases were reported") {
+		t.Fatalf("exit %d, stdout %s, stderr %s", code, out.String(), errs.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "app.test.js")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("baseline wrote tests despite ambiguous proof: %v", err)
+	}
+}
+
+func TestBaselineRejectsChangedProjectInputs(t *testing.T) {
+	useGo(t)
+	root := baselineFixture(t, "return a + b")
+	withBaselineHooks(t, allowAgents("claude"),
+		func(_ context.Context, dir string, _ []string, _ time.Duration) fixproof.RunResult {
+			write(t, filepath.Join(dir, "calc_test.go"), validGoBaselineTest)
+			write(t, filepath.Join(root, "calc.go"), "package p\nfunc Add(a, b int) int { return a }\n")
+			return fixproof.RunResult{}
+		})
+	var out, errs bytes.Buffer
+	code := Main("dev", []string{"test", "--baseline", "--yes", root}, &out, &errs)
+	if code != ExitFindings || !strings.Contains(out.String(), "project changed during verification") {
+		t.Fatalf("exit %d, stdout %s, stderr %s", code, out.String(), errs.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "calc_test.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("baseline wrote tests despite the changed input: %v", err)
 	}
 }
 

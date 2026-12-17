@@ -35,6 +35,7 @@ make build
 | `shipwise review [--base HEAD] [path]` | Report scan findings on added or modified lines in tracked files, including staged and unstaged changes. Scanners use the project as context. |
 | `shipwise test [--format json] [--baseline] [path]` | Run existing Go, Node, Python and Rust test suites. With `--baseline`, when no tests exist, your coding agent writes smoke tests for discovered routes and pages, kept only if they run and pass. |
 | `shipwise explain <finding-id\|rule-id> [path]` | Look up the problem, risk and solution in a fresh scan. |
+| `shipwise health [--format json] [--timeout 5s] URL` | Check whether one local application health endpoint returns HTTP 2xx. |
 | `shipwise deploy [path]` | Run static readiness checks and report GO or NO-GO. |
 | `shipwise fix --patch change.diff [path]` | Show the findings and patch, request approval, and verify in a temporary copy before applying. |
 | `shipwise fix --finding ID [path]` | Propose and verify a supported npm dependency upgrade. |
@@ -60,6 +61,9 @@ scanner downloads, advisory refreshes and Semgrep's registry rules. Use `--jobs 
 one tool at a time. Add `--history` to `scan` or `mcp` to check secrets in local Git history.
 The report lists skipped checks and why they were skipped.
 
+MCP `scan` returns a compact summary with counts, score and the top five root causes.
+Use `explain_finding` for individual details and the CLI JSON or Markdown report for complete coverage.
+
 A patch fix runs the project's build, tests and re-scan in a temporary copy. Shipwise writes the
 approved patch to the original project only when verification passes and the target files match
 the verified inputs. Use the interactive CLI when your MCP client lacks approval forms.
@@ -68,13 +72,43 @@ you trust. An explicitly supplied CLI `--yes` authorizes unattended verification
 Supported npm upgrades request separate consent for package downloads and for writing
 the verified manifest and lockfile.
 
-When a project has no tests at all, `shipwise test --baseline` can have your own coding agent write a
-baseline: smoke tests for each statically discovered backend route and frontend page. Shipwise asks
+When Shipwise finds no tests, `shipwise test --baseline` can have your coding agent write smoke
+tests for statically discovered backend routes and frontend pages. For documented route validation,
+the baseline also asks for an in-process input-rejection smoke case. Shipwise asks
 before running the agent (`--yes` approves unattended use) and accepts `--agent claude|codex|cursor|gemini`
-(default: the first agent CLI found on PATH). The agent works in a temporary copy, not your project.
-Only test files are accepted (plus `package.json` `scripts.test` if a test script is needed), and the
-copy's test suite must run and pass before Shipwise applies those files to your project; a failed or
-`not_checked` run writes nothing, and the whole baseline is rejected if the agent touched other files.
+(default: the first agent CLI found on PATH). The agent works in a temporary copy and may use its configured model provider.
+Shipwise applies the generated tests and any required update to an existing `package.json` test
+script only after every discovered suite passes and at least one passing test case is reported.
+If existing coverage is unknown because a runner is blocked, the report explains the blocker.
+The `shipwise-test` skill guides agents through this workflow.
+
+## Local API health check
+
+Run this against your already-running development service:
+
+```bash
+shipwise health --format json http://127.0.0.1:3000/health
+```
+
+Use a loopback IP and explicit port with `/health`, `/healthz`, `/ready`, `/readyz`, or
+`/api/health`. Shipwise makes one GET and records its HTTP status. The exit code is 0 for 2xx,
+1 for an unhealthy or unreachable endpoint, and 2 for invalid arguments. Redirects are treated
+as failures. Build and behavior coverage come from the project's test suite.
+
+## Claude Code marketplace
+
+With the Shipwise binary on your PATH, install the skills and MCP entry from a local checkout:
+
+```text
+/plugin marketplace add /path/to/shipwise
+/plugin install shipwise@shipwise-tools
+```
+
+The GitHub marketplace source is `Ayesha-Ramzan/shipwise`. Build Shipwise from the same checkout
+to use its latest CLI commands.
+The manifest uses the local Shipwise binary, and the existing release process distributes that
+binary separately. Public catalog submission depends on repository access, publisher enrollment
+and catalog review. [Claude Code marketplace documentation](https://code.claude.com/docs/en/plugins/create-marketplace)
 
 ## Guard
 

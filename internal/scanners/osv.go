@@ -92,7 +92,8 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 		if missing := o.ensureDBs(ctx, need, &warnings); len(missing) > 0 {
 			return notChecked(tool, "%s", strings.Join(missing, "; "))
 		}
-		stdout, stderr, code, err = o.osv(ctx, bin, root, o.dbDir)
+		dbDir = o.dbDir
+		stdout, stderr, code, err = o.osv(ctx, bin, root, dbDir)
 		if err != nil {
 			return notChecked(tool, "osv-scanner did not finish: %v", err)
 		}
@@ -108,7 +109,7 @@ func (o *OSV) Scan(ctx context.Context, p engine.Project) engine.Result {
 	default:
 		return notChecked(tool, "osv-scanner exited with code %d: %s", code, stderrTail(stderr))
 	}
-	findings, err := parseOSV(stdout, root, o.advisoryDB())
+	findings, err := parseOSV(stdout, root, o.advisoryDB(dbDir))
 	if err != nil {
 		return notChecked(tool, "%v", err)
 	}
@@ -133,7 +134,12 @@ func (o *OSV) osv(ctx context.Context, bin, root, dbDir string, extra ...string)
 }
 
 // advisoryDB returns the database to check upgrade targets against, or nil (then no Remedy).
-func (o *OSV) advisoryDB() advisoryDB {
+func (o *OSV) advisoryDB(dbDir string) advisoryDB {
+	if _, ok := o.db.(*toolchain.VulnDB); ok && dbDir != o.dbDir {
+		// The filtered archive contains every advisory for the listed packages, including
+		// advisories that affect only newer versions. Use it for upgrade checks as well.
+		return &toolchain.VulnDB{Dir: dbDir}
+	}
 	if a, ok := o.db.(advisoryDB); ok {
 		return a
 	}

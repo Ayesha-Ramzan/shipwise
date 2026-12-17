@@ -33,6 +33,7 @@ Commands:
   test [path]   run the project's existing test suites; --baseline writes smoke tests via your agent
   explain       explain a finding ID or rule ID from a fresh scan
   deploy [path] check deploy readiness without deploying
+  health URL    check the HTTP status of one local health endpoint
   fix           apply a change and keep it only if build, tests and re-scan pass
                 (--patch file.diff [--finding ID] [--yes] [--quick|--deep] [--recover])
   guard [target]
@@ -66,11 +67,13 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "help", "--help", "-h":
 		fmt.Fprint(stdout, usage)
 		return ExitOK
-	case "scan", "review", "deploy", "test", "explain":
+	case "scan", "review", "deploy", "test", "explain", "health":
 		// Ctrl-C cancels running scanners; they then report not_checked instead of vanishing.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		switch args[0] {
+		case "health":
+			return health(ctx, args[1:], stdout, stderr)
 		case "test":
 			return Test(ctx, args[1:], os.Stdin, stdout, stderr)
 		case "explain":

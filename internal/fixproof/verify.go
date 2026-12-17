@@ -152,6 +152,22 @@ func runTests(ctx context.Context, root string, opts Options, s suite, changed [
 // reasonNoTests marks a run that selected zero tests; only then does selection fall back.
 const reasonNoTests = "no tests ran"
 
+// BaselineEligible reports whether discovery or the runners found no tests. An unavailable
+// runner, incomplete discovery or timeout leaves that question unanswered.
+func BaselineEligible(steps []Step) bool {
+	for _, step := range steps {
+		if step.Status != engine.StatusNotChecked {
+			return false
+		}
+		switch step.Reason {
+		case reasonNoTests, reasonNoNodeTestScript, reasonNoPythonTestFiles, reasonNoPytestTests:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func pathsInSuite(dir string, changed []string) []string {
 	if dir == "." {
 		return changed

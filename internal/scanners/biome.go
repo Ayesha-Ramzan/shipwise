@@ -62,8 +62,9 @@ func (b *Biome) Scan(ctx context.Context, p engine.Project) engine.Result {
 	if rep.toolError != "" {
 		return notChecked(tool, "biome could not check every file: %s", rep.toolError)
 	}
-	findings := biomeFindings(rep.diags, root)
-	if code == 1 && len(findings) == 0 {
+	diags := filterTailwind3Diagnostics(root, rep.diags)
+	findings := biomeFindings(diags, root)
+	if code == 1 && len(findings) == 0 && len(rep.diags) == len(diags) {
 		return notChecked(tool, "biome reported errors but none could be parsed: %s", stderrTail(stderr))
 	}
 	return done(tool, findings, engine.CategoryBug)

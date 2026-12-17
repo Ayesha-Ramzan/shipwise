@@ -1,0 +1,12 @@
+{
+  "name": "shipwise-tools",
+  "description": "Shipwise project scanning, test and fix-verification tools for Claude Code.",
+  "owner": { "name": "Ayesha Ramzan" },
+  "plugins": [
+    {
+      "name": "shipwise",
+      "source": "./",
+      "description": "Project scanning, test workflows and approval-gated fix verification."
+    }
+  ]
+}
