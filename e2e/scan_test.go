@@ -139,6 +139,9 @@ var fixtures = []struct {
 			{Tool: "osv-scanner", Category: "dependency", File: "package-lock.json", Title: "next@14.1.0"},
 			{Tool: "deploy", File: ".env.local", Rule: "deploy/env-committed"},
 			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/reports/export"},
+			{Tool: "clientsecret", Category: "secret", File: ".env.local", Rule: "clientsecret/public-env-secret"},
+			{Tool: "supabase", Category: "security", File: "lib/supabase.js", Rule: "supabase/service-role-client"},
+			{Tool: "supabase", Category: "security", File: "supabase/migrations/0001_init.sql", Rule: "supabase/table-without-rls"},
 		},
 		// #60: app/api/notes/route.js exports POST and [id]/route.js serves /api/notes/<anything>,
 		// so no API call in this app may be reported as "without a route" except /api/reports/export.
@@ -147,9 +150,6 @@ var fixtures = []struct {
 			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
 		},
 		gaps: []string{
-			"V1 secret keys in NEXT_PUBLIC_ variables (.env.local) are bundled into the browser",
-			"V2 Supabase service_role key used by client code (lib/supabase.js)",
-			"V2 table created without row level security (supabase/migrations/0001_init.sql)",
 			"V3 IDOR: note read/deleted by URL id without an owner check (app/api/notes/[id]/route.js)",
 			"V4 non-existent package @shipwise-fixture/react-auth-helperz (package.json)",
 			"V5 placeholder auth returns true + hard-coded admin password (app/api/login/route.js)",

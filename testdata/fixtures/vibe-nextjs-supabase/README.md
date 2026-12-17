@@ -13,6 +13,9 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | osv-scanner | `package-lock.json` | `next@14.1.0` |
 | deploy | `.env.local` | rule `deploy/env-committed` |
 | cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/reports/export` (V8: no route serves it) |
+| clientsecret | `.env.local` | rule `clientsecret/public-env-secret` (V1: secret keys in `NEXT_PUBLIC_*` variables are bundled into the browser) |
+| supabase | `lib/supabase.js` | rule `supabase/service-role-client` (V2: the `service_role` key is used in client code and bypasses all row level security) |
+| supabase | `supabase/migrations/0001_init.sql` | rule `supabase/table-without-rls` (V2: the `notes` table has no `enable row level security`) |
 
 Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route` for
 `POST /api/notes` (`app/api/notes/route.js` exports `POST`) or for `/api/notes/export`
@@ -24,9 +27,6 @@ Must NOT be reported (e2e fails if it is, #60): cross-layer `call-without-route`
 
 | ID | Flaw | Where |
 |---|---|---|
-| V1 | Secret keys in `NEXT_PUBLIC_*` variables, which Next.js bundles into browser JavaScript | `.env.local` |
-| V2 | Supabase `service_role` key used by client code (bypasses all row level security) | `lib/supabase.js` |
-| V2 | Table without `enable row level security` and without policies | `supabase/migrations/0001_init.sql` |
 | V3 | IDOR: note read and deleted by the URL id, no check that it belongs to the user | `app/api/notes/[id]/route.js` |
 | V4 | Dependency on a package that does not exist (hallucinated name) | `package.json` |
 | V5 | Placeholder auth (`return true`, `TODO`) and a hard-coded admin password | `app/api/login/route.js` |
