@@ -1,8 +1,10 @@
 package scanners
 
 import (
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/clientsecret"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/crosslayer"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/deploy"
+	"github.com/Ayesha-Ramzan/shipwise/internal/checks/supabase"
 	"github.com/Ayesha-Ramzan/shipwise/internal/checks/web"
 	"github.com/Ayesha-Ramzan/shipwise/internal/engine"
 )
@@ -28,5 +30,7 @@ func All() []engine.Scanner {
 		deploy.New(),
 		web.New(),
 		crosslayer.New(),
+		clientsecret.New(),
+		supabase.New(),
 	}
 }
