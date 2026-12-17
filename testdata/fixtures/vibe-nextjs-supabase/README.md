@@ -12,7 +12,7 @@ package lives in the unregistered npm scope `@shipwise-fixture/`.
 | gitleaks | `.env.local` | rule `stripe-access-token` |
 | osv-scanner | `package-lock.json` | `next@14.1.0` |
 | deploy | `.env.local` | rule `deploy/env-committed` |
-| cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/notes/export` (V8) |
+| cross-layer | `app/notes/page.jsx` | rule `crosslayer/call-without-route`, title contains `/api/reports/export` (V8: no route serves it) |
 
 Known false positive (#60): cross-layer also reports `POST /api/notes` without a route, but
 `app/api/notes/route.js` exports `POST` (the Next.js app router is not understood yet).

@@ -11,8 +11,9 @@ export default function NotesPage() {
   async function save() {
     const note = Note.parse({ body });
     await fetch("/api/notes", { method: "POST", body: JSON.stringify(note) });
-    // Cross-layer flaw: this route does not exist (there is no app/api/notes/export).
-    await fetch("/api/notes/export");
+    // Cross-layer flaw: no route serves this path. (Not /api/notes/export: app/api/notes/[id] would
+    // match it, since a dynamic segment takes any value.)
+    await fetch("/api/reports/export");
   }
   return (
     <form onSubmit={save}>

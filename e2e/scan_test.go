@@ -136,7 +136,7 @@ var fixtures = []struct {
 			{Tool: "gitleaks", Category: "secret", File: ".env.local", Rule: "stripe-access-token"},
 			{Tool: "osv-scanner", Category: "dependency", File: "package-lock.json", Title: "next@14.1.0"},
 			{Tool: "deploy", File: ".env.local", Rule: "deploy/env-committed"},
-			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
+			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/reports/export"},
 		},
 		gaps: []string{
 			"FALSE POSITIVE (#60): cross-layer reports POST /api/notes without a route, but app/api/notes/route.js exports POST (Next.js app router)",
