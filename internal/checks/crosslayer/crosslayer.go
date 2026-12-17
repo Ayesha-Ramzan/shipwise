@@ -152,8 +152,10 @@ func apiSurface(js, py []srcwalk.File) ([]route, []call) {
 	}
 	var raw []rawRoute
 	var calls []call
+	var fileRoutes []route // Next.js: the path of the file is the route
 	for _, f := range js {
 		toks := lex.JS(string(f.Data))
+		fileRoutes = append(fileRoutes, nextRoutes(f.Rel, toks)...)
 		r, m := jsRoutes(toks, f.Rel)
 		raw = append(raw, r...)
 		for k, v := range m {
@@ -179,7 +181,7 @@ func apiSurface(js, py []srcwalk.File) ([]route, []call) {
 		}
 		routes = append(routes, route{method: r.method, path: normalizePath(p), file: r.file, line: r.line})
 	}
-	return routes, calls
+	return append(routes, fileRoutes...), calls
 }
 
 func joinPath(prefix, p string) string {
@@ -483,21 +485,27 @@ func externalCall(p string) bool {
 	return strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") || strings.HasPrefix(p, "//")
 }
 
-// match compares one call with one route segment by segment; ":" matches anything.
+// match compares one call with one route segment by segment; ":" matches any one segment, and a
+// route's catch-all marker (Next.js [...rest] / [[...rest]]) matches the rest of the path.
 func match(c call, r route) bool {
 	if r.method != "ALL" && c.method != r.method {
 		return false
 	}
 	cs, rs := strings.Split(c.path, "/"), strings.Split(r.path, "/")
-	if len(cs) != len(rs) {
-		return false
-	}
-	for i := range cs {
-		if cs[i] != rs[i] && cs[i] != ":" && rs[i] != ":" {
+	for i, seg := range rs {
+		if seg == restOne || seg == restZero {
+			// The marker is the last segment; it needs at least one (restOne) or any number of
+			// call segments left. The path before it must have matched already.
+			return len(cs) > i || (seg == restZero && len(cs) == i)
+		}
+		if i >= len(cs) {
+			return false
+		}
+		if cs[i] != seg && cs[i] != ":" && seg != ":" {
 			return false
 		}
 	}
-	return true
+	return len(cs) == len(rs)
 }
 
 // --- database -------------------------------------------------------------------------------
