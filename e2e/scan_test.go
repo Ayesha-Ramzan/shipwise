@@ -101,6 +101,8 @@ var fixtures = []struct {
 	frameworks []string
 	want       []want
 	clean      bool // must produce zero findings and no failed check
+	// mustNot are findings that would be false positives: the report must not contain a match.
+	mustNot []want
 	// gaps are planted flaws no check detects yet (#59). They are logged, never asserted; when a
 	// check lands, its line moves into want.
 	gaps []string
@@ -138,8 +140,13 @@ var fixtures = []struct {
 			{Tool: "deploy", File: ".env.local", Rule: "deploy/env-committed"},
 			{Tool: "cross-layer", File: "app/notes/page.jsx", Rule: "crosslayer/call-without-route", Title: "/api/reports/export"},
 		},
+		// #60: app/api/notes/route.js exports POST and [id]/route.js serves /api/notes/<anything>,
+		// so no API call in this app may be reported as "without a route" except /api/reports/export.
+		mustNot: []want{
+			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "POST /api/notes"},
+			{Tool: "cross-layer", Rule: "crosslayer/call-without-route", Title: "/api/notes/export"},
+		},
 		gaps: []string{
-			"FALSE POSITIVE (#60): cross-layer reports POST /api/notes without a route, but app/api/notes/route.js exports POST (Next.js app router)",
 			"V1 secret keys in NEXT_PUBLIC_ variables (.env.local) are bundled into the browser",
 			"V2 Supabase service_role key used by client code (lib/supabase.js)",
 			"V2 table created without row level security (supabase/migrations/0001_init.sql)",
@@ -229,6 +236,11 @@ func TestFixtures(t *testing.T) {
 				}
 				if !slices.ContainsFunc(rep.Findings, w.matches) {
 					t.Errorf("missing expected finding: %s\nfindings from %s: %s", w, w.Tool, describe(rep.Findings, w.Tool))
+				}
+			}
+			for _, w := range fx.mustNot {
+				if i := slices.IndexFunc(rep.Findings, w.matches); i >= 0 {
+					t.Errorf("false positive: %s\nreported: %s", w, rep.Findings[i].Title)
 				}
 			}
 			for _, g := range fx.gaps {
