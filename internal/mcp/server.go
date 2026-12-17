@@ -94,11 +94,12 @@ func New(cfg Config) *sdk.Server {
 	sdk.AddTool(srv, &sdk.Tool{
 		Name:  "scan",
 		Title: "Scan project",
-		Description: "Run every applicable Shipwise check (secrets, vulnerable dependencies, security rules, lint) on a project and return the report: " +
-			"score (share of known checks passing, not a security level), checks with status pass/fail/not_checked, findings worst first " +
-			"(id, title, risk, solution, severity, category, location, cwe, owasp), and not_checked with reasons. " +
+		Description: "Run every applicable Shipwise check (secrets, vulnerable dependencies, security rules, lint) on a project and return a compact summary " +
+			"capped at 8 KiB: score (share of known checks passing, not a security level), counts (ran, pass, fail, not_checked, findings), " +
+			"the top 5 root causes one line each (tool, rule, severity, count, title, a representative finding_id), all finding_ids, " +
+			"and not_checked with reasons. Call explain_finding with a finding_id for full detail (risk, solution, location, code context). " +
 			"not_checked is NOT a pass: a check that did not run (tool missing, timeout) proves nothing; tell the user which checks did not run. " +
-			"Optional categories limit the report to those areas. Read-only; can take a few minutes on large projects.",
+			"Optional categories limit the summary to those areas. Read-only; can take a few minutes on large projects.",
 		Annotations: readOnly("Scan project"),
 	}, s.scan)
 
@@ -142,24 +143,34 @@ func (s *server) detectStack(ctx context.Context, _ *sdk.CallToolRequest, in Pat
 	return nil, detect.DetectContext(ctx, root), nil
 }
 
-func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) (*sdk.CallToolResult, report.Report, error) {
+func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) (*sdk.CallToolResult, ScanSummary, error) {
 	root, err := s.cfg.Roots.Resolve(in.Path)
 	if err != nil {
-		return nil, report.Report{}, err
+		return nil, ScanSummary{}, err
 	}
 	want, err := parseCategories(in.Categories)
 	if err != nil {
-		return nil, report.Report{}, err
+		return nil, ScanSummary{}, err
 	}
+	rep, err := s.scanReport(ctx, root, want)
+	if err != nil {
+		return nil, ScanSummary{}, err
+	}
+	return nil, compactScan(rep), nil
+}
+
+// scanReport runs a full scan and returns the report (filtered to want when non-empty). The
+// unfiltered full report is what gets cached, so explain_finding can look up any finding id.
+func (s *server) scanReport(ctx context.Context, root string, want []engine.Category) (report.Report, error) {
 	gen, err := s.scanStart(root)
 	if err != nil {
-		return nil, report.Report{}, err
+		return report.Report{}, err
 	}
 	project := detect.DetectContext(ctx, root)
 	results := engine.RunWithTimeout(s.scanContext(ctx), project, s.cfg.Scanners, s.cfg.Timeout)
 	if err := ctx.Err(); err != nil {
 		// The client cancelled: the partial results are all not_checked and worth nothing.
-		return nil, report.Report{}, fmt.Errorf("scan cancelled: %w", err)
+		return report.Report{}, fmt.Errorf("scan cancelled: %w", err)
 	}
 	full := report.Build(project, results, engine.Score(results), report.Options{})
 	s.mu.Lock()
@@ -171,13 +182,13 @@ func (s *server) scan(ctx context.Context, _ *sdk.CallToolRequest, in ScanArgs) 
 	if overlapped {
 		// verify_fix patched files while this scan read them: the results may describe a tree
 		// that never existed for the user.
-		return nil, report.Report{}, errors.New("verify_fix overlapped with this scan; scan again")
+		return report.Report{}, errors.New("verify_fix overlapped with this scan; scan again")
 	}
 	if len(want) == 0 {
-		return nil, full, nil
+		return full, nil
 	}
 	results = filterResults(results, want)
-	return nil, report.Build(project, results, engine.Score(results), report.Options{}), nil
+	return report.Build(project, results, engine.Score(results), report.Options{}), nil
 }
 
 func (s *server) checklist(ctx context.Context, req *sdk.CallToolRequest, in PathArgs) (*sdk.CallToolResult, Checklist, error) {
@@ -215,7 +226,7 @@ func (s *server) scanStart(root string) (int, error) {
 }
 
 // lastScan returns the cached full scan of a project, running one first if there is none.
-func (s *server) lastScan(ctx context.Context, req *sdk.CallToolRequest, path string) (report.Report, error) {
+func (s *server) lastScan(ctx context.Context, _ *sdk.CallToolRequest, path string) (report.Report, error) {
 	root, err := s.cfg.Roots.Resolve(path)
 	if err != nil {
 		return report.Report{}, err
@@ -229,8 +240,7 @@ func (s *server) lastScan(ctx context.Context, req *sdk.CallToolRequest, path st
 	if ok {
 		return rep, nil
 	}
-	_, rep, err = s.scan(ctx, req, ScanArgs{Path: root})
-	return rep, err
+	return s.scanReport(ctx, root, nil)
 }
 
 func parseCategories(in []string) ([]engine.Category, error) {

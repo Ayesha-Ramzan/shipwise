@@ -193,21 +193,37 @@ func TestDetectStack(t *testing.T) {
 
 func TestScan(t *testing.T) {
 	cs := connect(t, config(t, standard(), project(t)))
-	var rep report.Report
-	if msg := call(t, cs, "scan", map[string]any{"path": "."}, &rep); msg != "" {
+	var sum ScanSummary
+	if msg := call(t, cs, "scan", map[string]any{"path": "."}, &sum); msg != "" {
 		t.Fatal(msg)
 	}
-	if rep.SchemaVersion != report.SchemaVersion || len(rep.Findings) != 1 || rep.Findings[0].ID != secret.ID || rep.Findings[0].Severity != "critical" {
-		t.Fatalf("report = %+v", rep)
+	if sum.SchemaVersion != report.SchemaVersion || len(sum.FindingIDs) != 1 || sum.FindingIDs[0] != secret.ID {
+		t.Fatalf("summary = %+v", sum)
 	}
-	if rep.Summary != (report.Summary{Ran: 2, Pass: 1, Fail: 1, NotChecked: 1, Findings: 1}) {
-		t.Fatalf("summary = %+v", rep.Summary)
+	if sum.Summary != (report.Summary{Ran: 2, Pass: 1, Fail: 1, NotChecked: 1, Findings: 1}) {
+		t.Fatalf("summary counts = %+v", sum.Summary)
 	}
-	if len(rep.NotChecked) != 1 || rep.NotChecked[0].Tool != "semgrep" || rep.NotChecked[0].Reason == "" {
-		t.Fatalf("not_checked = %+v", rep.NotChecked)
+	if len(sum.NotChecked) != 1 || sum.NotChecked[0].Tool != "semgrep" || sum.NotChecked[0].Reason == "" {
+		t.Fatalf("not_checked = %+v", sum.NotChecked)
 	}
-	if rep.Score.Overall.Percent == nil || *rep.Score.Overall.Percent != 33 {
-		t.Fatalf("overall = %+v (not_checked must stay in the denominator)", rep.Score.Overall)
+	if sum.Score.Overall.Percent == nil || *sum.Score.Overall.Percent != 33 {
+		t.Fatalf("overall = %+v (not_checked must stay in the denominator)", sum.Score.Overall)
+	}
+	if len(sum.RootCauses) != 1 {
+		t.Fatalf("root_causes = %+v", sum.RootCauses)
+	}
+	rc := sum.RootCauses[0]
+	if rc.Tool != "gitleaks" || rc.RuleID != "aws-access-token" || rc.Count != 1 || rc.Severity != "critical" ||
+		rc.Category != engine.CategorySecret || rc.FindingID != secret.ID || rc.Title != secret.Title {
+		t.Fatalf("root cause = %+v", rc)
+	}
+	// Full detail per finding id comes from explain_finding using the cached full report.
+	var ex Explanation
+	if msg := call(t, cs, "explain_finding", map[string]any{"finding_id": sum.FindingIDs[0]}, &ex); msg != "" {
+		t.Fatal(msg)
+	}
+	if ex.Finding.ID != secret.ID || ex.Finding.Risk != secret.Risk || ex.Finding.Solution != secret.Solution || ex.Finding.Location != secret.Location {
+		t.Fatalf("explanation = %+v", ex)
 	}
 }
 
@@ -215,21 +231,20 @@ func TestScanCategories(t *testing.T) {
 	cs := connect(t, config(t, standard(), project(t)))
 	cases := []struct {
 		cats       []string
-		checks     []string
-		findings   int
-		notChecked int
+		summary    report.Summary
+		rootCauses int
 		err        string
 	}{
-		{cats: []string{"dependency"}, checks: []string{"osv-scanner"}},
-		{cats: []string{"Secret", "dependency"}, checks: []string{"gitleaks", "osv-scanner"}, findings: 1},
+		{cats: []string{"dependency"}, summary: report.Summary{Ran: 1, Pass: 1}},
+		{cats: []string{"Secret", "dependency"}, summary: report.Summary{Ran: 2, Pass: 1, Fail: 1, Findings: 1}, rootCauses: 1},
 		// A check that did not run stays not_checked after filtering.
-		{cats: []string{"security"}, checks: []string{"semgrep"}, notChecked: 1},
-		{cats: []string{"bug"}, checks: nil},
+		{cats: []string{"security"}, summary: report.Summary{NotChecked: 1}},
+		{cats: []string{"bug"}, summary: report.Summary{}},
 		{cats: []string{"vibes"}, err: `unknown category "vibes"`},
 	}
 	for _, c := range cases {
-		var rep report.Report
-		msg := call(t, cs, "scan", map[string]any{"categories": c.cats}, &rep)
+		var sum ScanSummary
+		msg := call(t, cs, "scan", map[string]any{"categories": c.cats}, &sum)
 		if c.err != "" {
 			if !strings.Contains(msg, c.err) {
 				t.Errorf("%v: error %q, want %q", c.cats, msg, c.err)
@@ -239,14 +254,13 @@ func TestScanCategories(t *testing.T) {
 		if msg != "" {
 			t.Fatalf("%v: %s", c.cats, msg)
 		}
-		var got []string
-		for _, ch := range rep.Checks {
-			got = append(got, ch.Tool)
+		if sum.Summary != c.summary || len(sum.RootCauses) != c.rootCauses {
+			t.Errorf("%v: summary %+v root_causes %d, want %+v and %d", c.cats, sum.Summary, len(sum.RootCauses), c.summary, c.rootCauses)
 		}
-		if !slices.Equal(got, c.checks) || len(rep.Findings) != c.findings || rep.Summary.NotChecked != c.notChecked {
-			t.Errorf("%v: checks %v findings %d not_checked %d", c.cats, got, len(rep.Findings), rep.Summary.NotChecked)
+		if c.cats[0] == "security" && (len(sum.NotChecked) != 1 || sum.NotChecked[0].Tool != "semgrep") {
+			t.Errorf("%v: not_checked = %+v", c.cats, sum.NotChecked)
 		}
-		for _, cat := range rep.Score.Categories {
+		for _, cat := range sum.Score.Categories {
 			if !slices.ContainsFunc(c.cats, func(s string) bool { return strings.EqualFold(s, string(cat.Category)) }) {
 				t.Errorf("%v: score lists area %s", c.cats, cat.Category)
 			}
@@ -441,12 +455,13 @@ func TestScannerTimeout(t *testing.T) {
 	cfg := config(t, []engine.Scanner{&fake{name: "slow", block: true}}, project(t))
 	cfg.Timeout = 50 * time.Millisecond
 	cs := connect(t, cfg)
-	var rep report.Report
-	if msg := call(t, cs, "scan", nil, &rep); msg != "" {
+	var sum ScanSummary
+	if msg := call(t, cs, "scan", nil, &sum); msg != "" {
 		t.Fatal(msg)
 	}
-	if len(rep.Checks) != 1 || rep.Checks[0].Status != engine.StatusNotChecked || rep.Score.Overall.Pass != 0 {
-		t.Fatalf("timed-out scanner: %+v", rep.Checks)
+	if sum.Score.Overall.Pass != 0 || sum.Score.Overall.NotChecked != 1 || sum.Summary.Pass != 0 || sum.Summary.NotChecked != 1 ||
+		len(sum.NotChecked) != 1 || sum.NotChecked[0].Tool != "slow" || sum.NotChecked[0].Reason == "" {
+		t.Fatalf("timed-out scanner: summary %+v not_checked %+v", sum.Summary, sum.NotChecked)
 	}
 }
 
