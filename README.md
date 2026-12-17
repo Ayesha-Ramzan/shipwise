@@ -33,7 +33,7 @@ make build
 |---|---|
 | `shipwise scan [--format terminal\|json\|html\|markdown\|sarif] [path]` | Run applicable checks and report findings and coverage. Use `--output` to save the report. |
 | `shipwise review [--base HEAD] [path]` | Report scan findings on added or modified lines in tracked files, including staged and unstaged changes. Scanners use the project as context. |
-| `shipwise test [--format json] [path]` | Run existing Go, Node, Python and Rust test suites found in the repository. |
+| `shipwise test [--format json] [--baseline] [path]` | Run existing Go, Node, Python and Rust test suites. With `--baseline`, when no tests exist, your coding agent writes smoke tests for discovered routes and pages, kept only if they run and pass. |
 | `shipwise explain <finding-id\|rule-id> [path]` | Look up the problem, risk and solution in a fresh scan. |
 | `shipwise deploy [path]` | Run static readiness checks and report GO or NO-GO. |
 | `shipwise fix --patch change.diff [path]` | Show the findings and patch, request approval, and verify in a temporary copy before applying. |
@@ -67,6 +67,14 @@ Build and test commands run as your user, so run fix verification on projects wh
 you trust. An explicitly supplied CLI `--yes` authorizes unattended verification and apply.
 Supported npm upgrades request separate consent for package downloads and for writing
 the verified manifest and lockfile.
+
+When a project has no tests at all, `shipwise test --baseline` can have your own coding agent write a
+baseline: smoke tests for each statically discovered backend route and frontend page. Shipwise asks
+before running the agent (`--yes` approves unattended use) and accepts `--agent claude|codex|cursor|gemini`
+(default: the first agent CLI found on PATH). The agent works in a temporary copy, not your project.
+Only test files are accepted (plus `package.json` `scripts.test` if a test script is needed), and the
+copy's test suite must run and pass before Shipwise applies those files to your project; a failed or
+`not_checked` run writes nothing, and the whole baseline is rejected if the agent touched other files.
 
 ## Guard
 

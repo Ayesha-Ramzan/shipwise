@@ -30,7 +30,7 @@ Usage:
 Commands:
   scan [path]   detect the stack, run every applicable check, print findings and score
   review [path] report findings on lines changed against HEAD or --base
-  test [path]   run the project's existing test suites
+  test [path]   run the project's existing test suites; --baseline writes smoke tests via your agent
   explain       explain a finding ID or rule ID from a fresh scan
   deploy [path] check deploy readiness without deploying
   fix           apply a change and keep it only if build, tests and re-scan pass
@@ -72,7 +72,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		defer stop()
 		switch args[0] {
 		case "test":
-			return Test(ctx, args[1:], stdout, stderr)
+			return Test(ctx, args[1:], os.Stdin, stdout, stderr)
 		case "explain":
 			return Explain(ctx, args[1:], engine.Registered(), stdout, stderr)
 		case "deploy":
