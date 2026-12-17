@@ -10,6 +10,7 @@ updated: 2026-12-09
 <!-- one line per main file: path — what it does. Keep current in every PR. -->
 - `testdata/fixtures/node-express/` — deliberately vulnerable Express app: lodash 4.17.15 (lockfile), SQL injection, fake AWS key ID. README = expected findings. `npm test` (`node --test`, `test/users.test.js`) covers the lodash helpers in `users.js` for fix proof; passes on 4.17.15 and 4.17.21.
 - `testdata/fixtures/python-flask/` — deliberately vulnerable Flask app: flask 0.12.2, SQL injection, fake GitLab token. README = expected findings.
+- `testdata/fixtures/vibe-nextjs-supabase/` — typical AI-built app flaws (V1–V8: client-side secrets, service_role + no RLS, IDOR, hallucinated package, placeholder auth, unsigned webhook, no rate limit, client-only validation, missing route). README = asserted findings + `gaps` (#59); e2e logs each gap as `GAP` until a check exists, then it moves to `want`.
 - `testdata/fixtures/clean-go/` — must produce zero findings and no failed check.
 - `testdata/guard/` — Shipwise Guard fixtures (static, never run): poisoned/unicode/exfil/shell-exec/rug-pull servers, configs, skills, clean servers. `README.md` = index; each fixture README = expected findings with proposed `guard/...` rule IDs.
 - `scripts/gen-guard-unicode.py` — generates `testdata/guard/unicode-hidden/` from ASCII escapes; `--check` (run by `make lint`) fails if the output is stale.

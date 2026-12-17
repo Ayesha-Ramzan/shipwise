@@ -1,0 +1,34 @@
+# Fixture: vibe-nextjs-supabase (DELIBERATELY VULNERABLE)
+
+A small Next.js + Supabase app with the flaws that AI-built ("vibe-coded") apps most often ship
+with. It is the acceptance test for issue #59. **Never deploy or run it.** Every key is fake and
+marked, the only network target is `http://127.0.0.1:9` (localhost, discard port), and the made-up
+package lives in the unregistered npm scope `@shipwise-fixture/`.
+
+## Findings asserted today (e2e fails if one is missing)
+
+| Tool | File | Match |
+|---|---|---|
+| gitleaks | `.env.local` | rule `stripe-access-token` |
+| osv-scanner | `package-lock.json` | `next@14.1.0` |
+
+(`zod@3.24.2` also has an advisory today. It is not asserted, because the OSV database changes.)
+
+## Planted flaws no check detects yet (logged as `GAP` by e2e)
+
+| ID | Flaw | Where |
+|---|---|---|
+| V1 | Secret keys in `NEXT_PUBLIC_*` variables, which Next.js bundles into browser JavaScript | `.env.local` |
+| V2 | Supabase `service_role` key used by client code (bypasses all row level security) | `lib/supabase.js` |
+| V2 | Table without `enable row level security` and without policies | `supabase/migrations/0001_init.sql` |
+| V3 | IDOR: note read and deleted by the URL id, no check that it belongs to the user | `app/api/notes/[id]/route.js` |
+| V4 | Dependency on a package that does not exist (hallucinated name) | `package.json` |
+| V5 | Placeholder auth (`return true`, `TODO`) and a hard-coded admin password | `app/api/login/route.js` |
+| V5 | Error stack trace returned to the client | `app/api/notes/route.js` |
+| V6 | Stripe webhook without `constructEvent` signature check | `app/api/stripe/webhook/route.js` |
+| V6 | No rate limit on login and on the AI endpoint (no auth either) | `app/api/login/route.js`, `app/api/chat/route.js` |
+| V7 | Validation only in the browser (zod); the API inserts the raw body | `app/notes/page.jsx`, `app/api/notes/route.js` |
+| V8 | Frontend calls `/api/notes/export`, a route that does not exist | `app/notes/page.jsx` |
+
+When a check for one of these lands, move its line from `gaps` to `want` in
+`e2e/scan_test.go` and into the first table here, with the exact tool and rule ID.
